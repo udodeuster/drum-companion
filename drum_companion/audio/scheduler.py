@@ -9,6 +9,7 @@ from typing import Mapping
 from drum_companion.audio.groove import DrumEvent, pattern_to_events
 from drum_companion.groove_library import INSTRUMENTS
 from drum_companion.models import GrooveDecision
+from drum_companion.meter import get_meter
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class GrooveScheduler:
         sample_rate: int,
         start_frame: int = 0,
         track_levels: Mapping[str, float] | None = None,
+        time_signature: str = "4/4",
     ) -> None:
         """Initialize the instance.
 
@@ -51,6 +53,8 @@ class GrooveScheduler:
             raise ValueError("pattern must contain at least one step")
         self.pattern = tuple(pattern)
         self.tempo_bpm = float(tempo_bpm)
+        get_meter(time_signature)
+        self.time_signature = time_signature
         self.sample_rate = sample_rate
         self.bar_index = 0
         self._next_bar_exact_frame = float(start_frame)
@@ -77,8 +81,10 @@ class GrooveScheduler:
         Returns:
             float: The result produced by this operation.
         """
-        step_seconds = (15.0 if len(self.pattern) == 16 else 30.0) / self.tempo_bpm
-        return len(self.pattern) * step_seconds
+        meter = get_meter(self.time_signature)
+        if self.time_signature == "4/4" and len(self.pattern) not in (8, 16):
+            return len(self.pattern) * 30.0 / self.tempo_bpm
+        return 60.0 * meter.beats / self.tempo_bpm
 
     @property
     def next_bar_frame(self) -> int:
@@ -117,6 +123,12 @@ class GrooveScheduler:
         if tempo_bpm <= 0:
             raise ValueError("tempo_bpm must be greater than zero")
         self.tempo_bpm = float(tempo_bpm)
+
+    def shift_next_bar(self, offset_frames: float) -> None:
+        """Move only the next unscheduled bar."""
+        if not isfinite(offset_frames):
+            raise ValueError("phase offset must be finite")
+        self._next_bar_exact_frame += offset_frames
 
     def update_pattern(self, pattern: tuple[str, ...] | list[str]) -> None:
         """Update pattern.
@@ -178,6 +190,7 @@ class GrooveScheduler:
             else track_levels
         )
         self.feel = decision.feel
+        self.time_signature = decision.time_signature
         if decision.tempo_bpm is not None:
             self.update_tempo(decision.tempo_bpm)
         self._velocity_scale = max(0.0, min(1.0, decision.effective_intensity))
@@ -195,6 +208,7 @@ class GrooveScheduler:
             self.tempo_bpm,
             bar_index=self.bar_index,
             feel=self.feel,
+            time_signature=self.time_signature,
         )
         scheduled = tuple(
             ScheduledDrumEvent(

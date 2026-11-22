@@ -419,7 +419,7 @@ class TestAudioAnalysis(unittest.TestCase):
         self.assertEqual(recovered[-1].effective_intensity, paused[-1].effective_intensity)
         self.assertTrue(any("K" in cell or "S" in cell for cell in recovered[-1].pattern))
 
-    def test_ambiguous_pulse_confirmation_preserves_queued_frames_end_to_end(self):
+    def test_supported_pulse_confirmation_preserves_queued_frames_end_to_end(self):
         """Exercise the `ambiguous pulse confirmation preserves queued frames end to...
 
         Returns:
@@ -482,6 +482,7 @@ class TestAudioAnalysis(unittest.TestCase):
                 tempo_confidence=0.9,
                 combined_energy=0.5,
                 signal_active=True,
+                tempo_octave_ambiguous=False,
             )
             output.frame_position = round(active_observation.timestamp_seconds * 1000)
             decision = follower.update(active_observation)

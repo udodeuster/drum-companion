@@ -181,6 +181,32 @@ class TestDrumCompanionScaffold(unittest.TestCase):
         self.assertEqual(decision.effective_intensity, 0.8)
         self.assertTrue(decision.musical_activity_active)
 
+    def test_ambiguous_octave_holds_anchor_and_manual_correction_overrides_lock(self):
+        follower = GrooveFollower("rock", "tight", 0.8, lock_tempo=True)
+        follower.update(AudioAnalysisObservation(1, (1,), 80, 0.9, 0.5, 1))
+        follower.set_manual_tempo(160)
+        locked = follower.update(AudioAnalysisObservation(2, (2,), 80, 0.9, 0.5, 1))
+        self.assertEqual(locked.tempo_bpm, 160)
+        follower.lock_tempo = False
+        for t in range(3, 12):
+            decision = follower.update(AudioAnalysisObservation(
+                t, (t,), 80, 0.9, 0.5, 1, tempo_octave_ambiguous=True
+            ))
+        self.assertEqual(decision.tempo_bpm, 160)
+
+    def test_follower_gradually_tracks_sustained_small_changes(self):
+        follower = GrooveFollower("rock", "tight", 0.8)
+        follower.update(AudioAnalysisObservation(1, (1,), 100, 0.9, 0.5, 1))
+        values = []
+        for t in range(2, 20):
+            values.append(follower.update(
+                AudioAnalysisObservation(t, (t,), 105, 0.9, 0.5, 1)
+            ).tempo_bpm)
+        self.assertEqual(values[0], 100)
+        self.assertGreater(values[-1], 104)
+        self.assertLessEqual(values[-1], 105)
+        self.assertTrue(all(a <= b for a, b in zip(values, values[1:])))
+
     def test_groove_follower_requires_consistent_evidence_for_octave_tempo_change(self):
         """Exercise the `groove follower requires consistent evidence for octave...
 
@@ -455,7 +481,7 @@ class TestDrumCompanionScaffold(unittest.TestCase):
             result = run_cli(["--live", "--play-drums", "--output-device", "3", "--style", "folk"])
 
         self.assertEqual(result, 0)
-        run_live.assert_called_once_with(None, "folk", "tight", 0.8, "verse", True, 3, 0.75, 1, 40, 140)
+        run_live.assert_called_once_with(None, "folk", "tight", 0.8, "verse", True, 3, 0.75, 1, 40, 140, "4/4")
 
     def test_cli_passes_onset_timeout_to_web_settings(self):
         """Exercise the `cli passes onset timeout to web settings` test scenario.

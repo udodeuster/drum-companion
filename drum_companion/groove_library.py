@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Mapping
 from uuid import UUID, uuid4
 
+from drum_companion.meter import get_meter
 
 LEGACY_INSTRUMENTS = ("kick", "snare", "closed_hat", "open_hat", "cymbal")
 INSTRUMENTS = LEGACY_INSTRUMENTS + (
@@ -39,6 +40,7 @@ class SavedGroove:
     name: str
     tracks: Mapping[str, tuple[bool, ...]]
     levels: Mapping[str, float]
+    time_signature: str = "4/4"
 
     def __post_init__(self) -> None:
         """Validate the instance fields after initialization.
@@ -63,11 +65,12 @@ class SavedGroove:
         if set(self.levels) != set(INSTRUMENTS):
             raise ValueError(f"Groove levels must be exactly {', '.join(INSTRUMENTS)}")
 
+        step_count = get_meter(self.time_signature).editor_steps
         normalized_tracks: dict[str, tuple[bool, ...]] = {}
         for instrument in INSTRUMENTS:
             steps = tuple(self.tracks[instrument])
-            if len(steps) != STEPS_PER_GROOVE:
-                raise ValueError(f"{instrument} track must contain exactly {STEPS_PER_GROOVE} steps")
+            if len(steps) != step_count:
+                raise ValueError(f"{instrument} track must contain exactly {step_count} steps")
             if any(type(step) is not bool for step in steps):
                 raise ValueError(f"{instrument} steps must be booleans")
             normalized_tracks[instrument] = steps
@@ -91,6 +94,7 @@ class SavedGroove:
         name: str,
         tracks: Mapping[str, tuple[bool, ...]],
         levels: Mapping[str, float],
+        time_signature: str = "4/4",
     ) -> "SavedGroove":
         """Handle create.
 
@@ -103,7 +107,7 @@ class SavedGroove:
         Returns:
             'SavedGroove': The result produced by this operation.
         """
-        return cls(str(uuid4()), name, tracks, levels)
+        return cls(str(uuid4()), name, tracks, levels, time_signature)
 
     def to_dict(self) -> dict[str, object]:
         """Convert dict.
@@ -116,6 +120,7 @@ class SavedGroove:
             "name": self.name,
             "tracks": {instrument: list(self.tracks[instrument]) for instrument in INSTRUMENTS},
             "levels": dict(self.levels),
+            "time_signature": self.time_signature,
         }
 
 
@@ -260,21 +265,27 @@ class GrooveLibrary:
         Returns:
             SavedGroove: The result produced by this operation.
         """
-        if not isinstance(item, dict) or set(item) != {"id", "name", "tracks", "levels"}:
-            raise ValueError("Each groove must contain id, name, tracks, and levels")
+        if not isinstance(item, dict) or set(item) not in (
+            {"id", "name", "tracks", "levels"},
+            {"id", "name", "tracks", "levels", "time_signature"},
+        ):
+            raise ValueError("Each groove must contain id, name, tracks, levels, and optional time_signature")
         if not isinstance(item["tracks"], dict) or not isinstance(item["levels"], dict):
             raise ValueError("Groove tracks and levels must be objects")
         tracks = item["tracks"]
         levels = item["levels"]
+        time_signature = item.get("time_signature", "4/4")
+        step_count = get_meter(time_signature).editor_steps
         # Grooves saved before the extra percussion tracks existed get empty tracks.
         if set(tracks) == set(LEGACY_INSTRUMENTS) and set(levels) == set(LEGACY_INSTRUMENTS):
-            tracks = {**tracks, **{name: [False] * STEPS_PER_GROOVE for name in INSTRUMENTS if name not in tracks}}
+            tracks = {**tracks, **{name: [False] * step_count for name in INSTRUMENTS if name not in tracks}}
             levels = {**levels, **{name: 1.0 for name in INSTRUMENTS if name not in levels}}
         return SavedGroove(
             id=item["id"],
             name=item["name"],
             tracks=tracks,
             levels=levels,
+            time_signature=time_signature,
         )
 
     def _write(self, grooves: tuple[SavedGroove, ...]) -> None:

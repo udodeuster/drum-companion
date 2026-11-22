@@ -17,6 +17,11 @@ class AudioAnalysisObservation:
     signal_active: bool = True
     phrase_break_confidence: float | None = None
     discontinuity: bool = False
+    beat_monotonic_seconds: float | None = None
+    beat_tempo_bpm: float | None = None
+    tempo_octave_ambiguous: bool = False
+    tempo_octave_pending: bool = False
+    compound_pulse_ambiguous: bool = False
 
     def __post_init__(self) -> None:
         """Validate the instance fields after initialization.
@@ -42,6 +47,16 @@ class AudioAnalysisObservation:
             raise ValueError("phrase_break_confidence must be between 0.0 and 1.0")
         if any(not isfinite(onset) or onset < 0 for onset in self.onset_times_seconds):
             raise ValueError("onset times must be finite and non-negative")
+        if (self.beat_monotonic_seconds is None) != (self.beat_tempo_bpm is None):
+            raise ValueError("beat time and tempo must be provided together")
+        if self.beat_monotonic_seconds is not None and (
+            not isfinite(self.beat_monotonic_seconds) or self.beat_monotonic_seconds < 0
+        ):
+            raise ValueError("beat time must be finite and non-negative")
+        if self.beat_tempo_bpm is not None and (
+            not isfinite(self.beat_tempo_bpm) or self.beat_tempo_bpm <= 0
+        ):
+            raise ValueError("beat tempo must be positive and finite")
 
 
 @dataclass(frozen=True)
@@ -57,6 +72,7 @@ class GrooveDecision:
     musical_activity_active: bool = True
     feel: str = "tight"
     kick_only: bool = False
+    time_signature: str = "4/4"
 
 
 @dataclass(frozen=True)

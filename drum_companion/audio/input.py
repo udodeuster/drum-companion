@@ -9,6 +9,8 @@ from typing import Callable
 import numpy as np
 import sounddevice as sd
 
+from drum_companion.audio.clock import callback_time, estimated_input_time
+
 
 class CaptureError(RuntimeError):
     """Raised when a microphone cannot be selected or started."""
@@ -30,6 +32,7 @@ class AudioBlock:
     sample_rate: int
     timestamp_seconds: float
     discontinuity: bool = False
+    capture_monotonic_seconds: float | None = None
 
 
 def list_input_devices(device_query: Callable[[], object] = sd.query_devices) -> list[InputDevice]:
@@ -131,10 +134,13 @@ class MicrophoneCapture:
             Returns:
                 None: No value is returned.
             """
+            capture_time = callback_time(time_info, "inputBufferAdcTime")
+            if capture_time is None and self._stream is not None:
+                capture_time = estimated_input_time(getattr(self._stream, "latency", None))
             samples = np.asarray(indata[:, 0], dtype=np.float32).copy()
             timestamp = float(getattr(time_info, "inputBufferAdcTime", 0.0))
             discontinuity = bool(status) or len(samples) != frames
-            block = AudioBlock(samples, self._sample_rate, timestamp, discontinuity)
+            block = AudioBlock(samples, self._sample_rate, timestamp, discontinuity, capture_time)
             try:
                 self._blocks.put_nowait(block)
             except Full:
@@ -145,7 +151,7 @@ class MicrophoneCapture:
                     pass
                 try:
                     self._blocks.put_nowait(
-                        AudioBlock(samples, self._sample_rate, timestamp, True)
+                        AudioBlock(samples, self._sample_rate, timestamp, True, capture_time)
                     )
                 except Full:
                     self.dropped_blocks += 1

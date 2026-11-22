@@ -42,6 +42,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--phrase", type=str, default="verse", help="Lead phrase context e.g. verse or chorus.")
     parser.add_argument("--style", type=str, default="rock", help="Groove style: rock, folk, or indie.")
     parser.add_argument("--feel", type=str, default="tight", help="Groove feel: tight or relaxed.")
+    parser.add_argument("--time-signature", choices=("3/4", "4/4", "6/8"), default="4/4",
+                        help="Time signature; 6/8 tempo counts dotted quarter notes.")
     parser.add_argument("--intensity", type=float, default=0.8, help="Accompaniment energy from 0.0 to 1.0.")
     parser.add_argument(
         "--onset-timeout-bars",
@@ -160,6 +162,7 @@ def run_live(
     onset_timeout_bars: int = 1,
     min_tempo_bpm: int = 40,
     max_tempo_bpm: int = 140,
+    time_signature: str = "4/4",
 ) -> int:
     """Run live.
 
@@ -189,6 +192,7 @@ def run_live(
         phrase=phrase,
         onset_timeout_bars=onset_timeout_bars,
         lock_pulse_octave=play_drums,
+        time_signature=time_signature,
     )
     output = SampleOutput(device=output_device) if play_drums else None
     coordinator = PlaybackCoordinator(output) if output is not None else None
@@ -219,6 +223,7 @@ def run_live(
                     block.sample_rate,
                     min_tempo_bpm=min_tempo_bpm,
                     max_tempo_bpm=max_tempo_bpm,
+                    time_signature=time_signature,
                 )
             observation = analyzer.process_block(block)
             if observation is None:
@@ -226,11 +231,15 @@ def run_live(
 
             decision = follower.update(observation)
             if coordinator is not None:
-                coordinator.update(decision)
+                coordinator.update(decision, observation=observation)
             tempo = f"{decision.tempo_bpm:.1f} BPM" if decision.tempo_bpm else "-- BPM"
             state = "holding last tempo" if decision.holding_stable_tempo else "tracking"
             if not decision.signal_active:
                 state = "pause/no signal"
+            elif observation.compound_pulse_ambiguous:
+                state += ", 6/8 beat grouping uncertain"
+            elif observation.tempo_octave_ambiguous:
+                state += ", half/double tempo ambiguous"
             pattern = " ".join(decision.pattern)
             print(
                 f"t={observation.timestamp_seconds:6.1f}s | {tempo} "
@@ -293,6 +302,7 @@ def run_web(args: argparse.Namespace) -> int:
         onset_timeout_bars=args.onset_timeout_bars,
         min_tempo_bpm=args.min_tempo,
         max_tempo_bpm=args.max_tempo,
+        time_signature=args.time_signature,
     )
     controller = LiveAudioController(settings)
     pairing_pin = f"{secrets.randbelow(1_000_000):06d}"
@@ -426,6 +436,7 @@ def run_cli(argv: list[str] | None = None) -> int:
             args.onset_timeout_bars,
             args.min_tempo,
             args.max_tempo,
+            args.time_signature,
         )
     if args.play_drums or args.output_device is not None:
         raise SystemExit("--play-drums and --output-device require --live")
@@ -438,8 +449,8 @@ def run_cli(argv: list[str] | None = None) -> int:
         guitar_energy=args.guitar_energy,
         phrase=args.phrase,
     )
-    groove = build_pattern(args.style, args.feel, args.intensity)
-    accompaniment = generate_accompaniment(args.phrase, args.style, args.feel, args.intensity)
+    groove = build_pattern(args.style, args.feel, args.intensity, time_signature=args.time_signature)
+    accompaniment = generate_accompaniment(args.phrase, args.style, args.feel, args.intensity, args.time_signature)
 
     print("Drum companion context")
     print(f"- Tempo: {context.tempo_bpm:.1f} BPM")

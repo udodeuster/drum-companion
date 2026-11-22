@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -13,10 +15,11 @@ import numpy as np
 import soundfile as sf
 import sounddevice as sd
 
+from drum_companion.audio.clock import callback_time
 from drum_companion.audio.groove import DrumEvent, kick_only_pattern, saved_groove_to_pattern
 from drum_companion.audio.scheduler import GrooveScheduler
 from drum_companion.groove_library import INSTRUMENTS, SavedGroove
-from drum_companion.models import GrooveDecision
+from drum_companion.models import AudioAnalysisObservation, GrooveDecision
 
 _STARTER_KIT_GAINS = {
     "kick": 1.25,
@@ -286,6 +289,7 @@ class SampleOutput:
         self._master_level = 1.0
         self._gain_segments: tuple[tuple[int, int, float, float], ...] = ()
         self._callback_error: str | None = None
+        self._clock_anchor: tuple[int, float] | None = None
 
     @property
     def is_running(self) -> bool:
@@ -322,6 +326,11 @@ class SampleOutput:
             int: The result produced by this operation.
         """
         return self._frame_position
+
+    @property
+    def clock_anchor(self) -> tuple[int, float] | None:
+        """Return the output frame and its estimated DAC monotonic time."""
+        return self._clock_anchor
 
     @property
     def pending_event_count(self) -> int:
@@ -491,6 +500,7 @@ class SampleOutput:
             None: No value is returned.
         """
         self._running = False
+        self._clock_anchor = None
         self._close_stream()
         self._gain_segments = ()
         self._pending.clear()
@@ -520,6 +530,8 @@ class SampleOutput:
         try:
             block_start = self._frame_position
             block_end = block_start + frames
+            dac_time = callback_time(time_info, "outputBufferDacTime") if not status else None
+            self._clock_anchor = (block_start, dac_time) if dac_time is not None else None
             while True:
                 try:
                     self._pending.append(self._events.get_nowait())
@@ -568,6 +580,7 @@ class SampleOutput:
             self._frame_position = block_end
         except Exception as exc:
             outdata.fill(0.0)
+            self._clock_anchor = None
             self._callback_error = str(exc)
 
     def _close_stream(self) -> None:
@@ -611,8 +624,15 @@ class PlaybackCoordinator:
         self.horizon_seconds = horizon_seconds
         self.lead_in_seconds = lead_in_seconds
         self.scheduler: GrooveScheduler | None = None
+        self._last_queued_frame = -1
 
-    def update(self, decision: GrooveDecision, groove: SavedGroove | None = None) -> int:
+    def update(
+        self,
+        decision: GrooveDecision,
+        groove: SavedGroove | None = None,
+        *,
+        observation: AudioAnalysisObservation | None = None,
+    ) -> int:
         """Handle update.
 
         Args:
@@ -630,16 +650,24 @@ class PlaybackCoordinator:
         if decision.kick_only:
             pattern = kick_only_pattern(pattern)
         track_levels = groove.levels if groove is not None else None
+        phase = self._phase_frame(decision, observation)
         if self.scheduler is None:
             if decision.tempo_bpm is None:
                 return 0
             sample_rate = self.output.sample_bank.sample_rate
+            start_frame = self.output.frame_position + round(self.lead_in_seconds * sample_rate)
+            if phase is not None:
+                phase_frame, period = phase
+                start_frame = round(
+                    phase_frame + math.ceil((start_frame - phase_frame) / period) * period
+                )
             self.scheduler = GrooveScheduler(
                 pattern,
                 tempo_bpm=decision.tempo_bpm,
                 sample_rate=sample_rate,
-                start_frame=self.output.frame_position + round(self.lead_in_seconds * sample_rate),
+                start_frame=start_frame,
                 track_levels=track_levels,
+                time_signature=decision.time_signature,
             )
 
         self.scheduler.update_decision(decision, pattern=pattern, track_levels=track_levels)
@@ -647,9 +675,52 @@ class PlaybackCoordinator:
         horizon_frame = self.output.frame_position + round(self.horizon_seconds * sample_rate)
         queued = 0
         while self.scheduler.next_bar_frame <= horizon_frame:
+            if phase is not None and decision.tempo_bpm is not None:
+                phase_frame, period = phase
+                error = (phase_frame - self.scheduler.next_bar_frame + period / 2) % period - period / 2
+                max_shift = sample_rate * 0.06
+                shift = max(-max_shift, min(max_shift, error))
+                earliest = max(
+                    self.output.frame_position + round(self.lead_in_seconds * sample_rate),
+                    self._last_queued_frame + 1,
+                )
+                if self.scheduler.next_bar_frame >= earliest:
+                    self.scheduler.shift_next_bar(max(shift, earliest - self.scheduler.next_bar_frame))
             for scheduled in self.scheduler.schedule_next_bar():
                 if scheduled.frame_position < self.output.frame_position:
                     continue
                 self.output.schedule(scheduled.event, scheduled.frame_position)
+                self._last_queued_frame = max(self._last_queued_frame, scheduled.frame_position)
                 queued += 1
         return queued
+
+    def _phase_frame(
+        self, decision: GrooveDecision, observation: AudioAnalysisObservation | None
+    ) -> tuple[float, float] | None:
+        if (
+            observation is None
+            or observation.beat_monotonic_seconds is None
+            or observation.beat_tempo_bpm is None
+            or decision.tempo_bpm is None
+            or not decision.musical_activity_active
+            or not observation.signal_active
+            or observation.discontinuity
+            or observation.tempo_confidence < 0.5
+            or abs(observation.beat_tempo_bpm / decision.tempo_bpm - 1.0) > 0.06
+        ):
+            return None
+        anchor = getattr(self.output, "clock_anchor", None)
+        if anchor is None or self.output.sample_bank is None:
+            return None
+        frame, dac_time = anchor
+        now = time.monotonic()
+        if not math.isfinite(dac_time) or abs(now - dac_time) > 1.0:
+            return None
+        beat_time = observation.beat_monotonic_seconds
+        if beat_time > now + 0.1 or now - beat_time > 2.0 * 60.0 / decision.tempo_bpm + 1.0:
+            return None
+        sample_rate = self.output.sample_bank.sample_rate
+        return (
+            frame + (beat_time - dac_time) * sample_rate,
+            sample_rate * 60.0 / observation.beat_tempo_bpm,
+        )

@@ -130,6 +130,12 @@
           <div class="metric"><span>Confidence</span><strong id="confidence">0%</strong></div>
           <div class="metric"><span>Energy</span><strong id="energy">0%</strong></div>
         </div>
+        <div class="preview-controls">
+          <button id="tempo-half" class="secondary" type="button" disabled>½× tempo</button>
+          <button id="tempo-double" class="secondary" type="button" disabled>2× tempo</button>
+          <span id="tempo-ambiguity" class="hint" role="status" hidden>Tempo octave uncertain; use the buttons if half or double tempo sounds right.</span>
+          <span id="compound-ambiguity" class="hint" role="status" hidden>6/8 beat grouping uncertain; emphasize each dotted quarter beat.</span>
+        </div>
         <p id="pattern" class="pattern">Waiting for live analysis</p>
       </section>
       <dialog id="settings-dialog" aria-labelledby="settings-heading">
@@ -170,6 +176,7 @@
         <div class="settings-grid">
           <div><label for="groove-select">Playback groove</label><select id="groove-select"><option value="rock">Rock</option><option value="folk">Folk</option><option value="indie">Indie</option></select></div>
           <div><label for="feel">Feel</label><select id="feel"><option>tight</option><option>relaxed</option></select></div>
+          <div><label for="time-signature">Time signature</label><select id="time-signature"><option value="3/4">3/4</option><option value="4/4" selected>4/4</option><option value="6/8">6/8</option></select><p class="hint">6/8 BPM counts dotted quarter notes. Changing meter selects the automatic groove.</p></div>
           <div>
             <div class="range-heading"><label for="intensity">Intensity</label><output id="intensity-value">0.80</output></div>
             <input id="intensity" type="range" min="0" max="1" step="0.01" value="0.8">
@@ -282,6 +289,7 @@
     let editorDraft = null;
     let editorDirty = false;
     let editorAutoPatternKey = "";
+    let editorSyncPending = false;
     let latestStatus = null;
     let previewUpdateTimer = null;
     let liveDraftUpdateTimer = null;
@@ -326,17 +334,18 @@
     const setGrooveOptions = (settings) => {
       const select = document.querySelector("#groove-select");
       select.replaceChildren(...autoStyles.map((style) => new Option(style[0].toUpperCase() + style.slice(1), style)));
-      savedGrooves.forEach((groove) => select.add(new Option(groove.name, groove.id)));
+      savedGrooves.forEach((groove) => select.add(new Option(`${groove.name} (${groove.time_signature || "4/4"})`, groove.id)));
       if (document.activeElement !== select) select.value = settings.selected_groove_id || settings.style || "rock";
     };
     const loadGrooves = async (settings = latestStatus?.settings || {}) => {
       savedGrooves = (await api("/api/grooves")).grooves;
       setGrooveOptions(settings);
     };
-    const blankGroove = () => ({
+    const blankGroove = (timeSignature = latestStatus?.settings?.time_signature || "4/4") => ({
       id: null,
       name: "",
-      tracks: Object.fromEntries(instruments.map((instrument) => [instrument, Array(16).fill(false)])),
+      time_signature: timeSignature,
+      tracks: Object.fromEntries(instruments.map((instrument) => [instrument, Array(timeSignature === "4/4" ? 16 : 12).fill(false)])),
       levels: Object.fromEntries(instruments.map((instrument) => [instrument, 1]))
     });
     const setEditorStatus = (text) => {
@@ -346,6 +355,7 @@
       editorDraft = {
         id: groove.id || null,
         name: groove.name || "",
+        time_signature: groove.time_signature || "4/4",
         tracks: Object.fromEntries(instruments.map((instrument) => [instrument, [...groove.tracks[instrument]]])),
         levels: Object.fromEntries(instruments.map((instrument) => [instrument, Number(groove.levels[instrument])]))
       };
@@ -390,7 +400,8 @@
         scroll.className = "step-grid-scroll";
         const grid = document.createElement("div");
         grid.className = "step-grid";
-        for (let step = 0; step < 16; step += 1) {
+        grid.style.gridTemplateColumns = `repeat(${editorDraft.tracks[instrument].length}, minmax(30px, 1fr))`;
+        for (let step = 0; step < editorDraft.tracks[instrument].length; step += 1) {
           const active = editorDraft.tracks[instrument][step];
           const cell = document.createElement("button");
           cell.type = "button";
@@ -407,8 +418,8 @@
         rows.append(row);
       }
     };
-    const autoPatternToDraft = (pattern) => {
-      const draft = blankGroove();
+    const autoPatternToDraft = (pattern, timeSignature = latestStatus?.settings?.time_signature || "4/4") => {
+      const draft = blankGroove(timeSignature);
       for (const [step, cell] of pattern.entries()) {
         const tokens = new Set(cell);
         const targetStep = step * 2;
@@ -428,11 +439,11 @@
         editorAutoPatternKey = "";
         return groove;
       }
-      const currentPattern = latestStatus?.pattern || [];
+      const currentPattern = latestStatus?.time_signature === latestStatus?.settings?.time_signature ? latestStatus?.pattern || [] : [];
       const pattern = currentPattern.length
         ? currentPattern
         : (await api("/api/grooves/auto")).pattern;
-      editorAutoPatternKey = pattern.join("|");
+      editorAutoPatternKey = `${latestStatus?.settings?.time_signature || "4/4"}:${pattern.join("|")}`;
       return autoPatternToDraft(pattern);
     };
     const loadSelectedGrooveDraft = async (grooveId) => {
@@ -447,6 +458,11 @@
       document.querySelector("#stop").disabled = !status.running;
       document.querySelector("#settings-running-hint").hidden = !status.running;
       document.querySelector("#tempo").textContent = status.tempo_bpm == null ? "-- BPM" : `${status.tempo_bpm.toFixed(1)} BPM`;
+      for (const id of ["tempo-half", "tempo-double"]) {
+        document.querySelector(`#${id}`).disabled = status.state !== "running" || status.tempo_bpm == null;
+      }
+      document.querySelector("#tempo-ambiguity").hidden = !status.tempo_octave_ambiguous;
+      document.querySelector("#compound-ambiguity").hidden = !status.compound_pulse_ambiguous;
       document.querySelector("#signal").textContent = status.signal_active ? "Active" : "No input";
       document.querySelector("#confidence").textContent = `${Math.round(status.tempo_confidence * 100)}%`;
       document.querySelector("#energy").textContent = `${Math.round(status.combined_energy * 100)}%`;
@@ -463,16 +479,38 @@
           ? `Preview ${preview.state} at ${Number(preview.tempo_bpm).toFixed(1)} BPM on host output`
           : "Preview plays through the host audio output.";
       const settings = status.settings;
+      if (settings.selected_groove_id && !editorDirty && editorDraft &&
+          editorDraft.id !== settings.selected_groove_id && !editorSyncPending) {
+        const selectedId = settings.selected_groove_id;
+        editorSyncPending = true;
+        loadGrooves(settings).then(async () => {
+          if (!editorDirty && latestStatus?.settings?.selected_groove_id === selectedId) {
+            await loadSelectedGrooveDraft(selectedId);
+          }
+        }).catch((error) => showMessage(error.message)).finally(() => { editorSyncPending = false; });
+      } else if (!settings.selected_groove_id && !editorDirty && editorDraft &&
+                 editorDraft.time_signature !== settings.time_signature && !editorSyncPending) {
+        const meter = settings.time_signature;
+        editorSyncPending = true;
+        api("/api/grooves/auto").then(({ pattern }) => {
+          if (!editorDirty && !latestStatus?.settings?.selected_groove_id &&
+              latestStatus?.settings?.time_signature === meter) {
+            editorAutoPatternKey = `${meter}:${pattern.join("|")}`;
+            setEditorDraft(autoPatternToDraft(pattern, meter), false);
+          }
+        }).catch((error) => showMessage(error.message)).finally(() => { editorSyncPending = false; });
+      }
       const grooveSelect = document.querySelector("#groove-select");
       if (document.activeElement !== grooveSelect) grooveSelect.value = settings.selected_groove_id || settings.style || "rock";
-      if (!settings.selected_groove_id && !editorDirty && status.pattern.length) {
-        const patternKey = status.pattern.join("|");
-        if (patternKey !== editorAutoPatternKey) {
+      if (!settings.selected_groove_id && !editorDirty && status.pattern.length && status.time_signature === settings.time_signature) {
+        const patternKey = `${settings.time_signature}:${status.pattern.join("|")}`;
+        if (patternKey !== editorAutoPatternKey || editorDraft?.id) {
           editorAutoPatternKey = patternKey;
           setEditorDraft(autoPatternToDraft(status.pattern), false);
         }
       }
       document.querySelector("#feel").value = settings.feel;
+      document.querySelector("#time-signature").value = settings.time_signature;
       for (const name of ["muted", "drums-enabled", "lock-tempo"]) {
         const key = name.replace("-", "_");
         document.querySelector(`#${name}`).checked = settings[key];
@@ -514,6 +552,7 @@
       return {
         tracks: editorDraft.tracks,
         levels: editorDraft.levels,
+        time_signature: editorDraft.time_signature,
         tempo_bpm: Number(document.querySelector("#preview-tempo").value)
       };
     };
@@ -549,7 +588,8 @@
         const payload = {
           selected_groove_id: latestStatus?.settings?.selected_groove_id || null,
           tracks: editorDraft.tracks,
-          levels: editorDraft.levels
+          levels: editorDraft.levels,
+          time_signature: editorDraft.time_signature
         };
         liveDraftUpdateChain = liveDraftUpdateChain.then(async () => {
           try {
@@ -697,7 +737,8 @@
       const payload = {
         name,
         tracks: editorDraft.tracks,
-        levels: editorDraft.levels
+        levels: editorDraft.levels,
+        time_signature: editorDraft.time_signature
       };
       if (!saveAs) payload.id = editorDraft.id;
       const saved = (await api("/api/grooves", {
@@ -736,6 +777,28 @@
       await refreshStatus();
     }));
     document.querySelector("#feel").addEventListener("change", (event) => updateSetting("feel", event.target.value));
+    document.querySelector("#time-signature").addEventListener("change", (event) => withMessage(async () => {
+      const previous = latestStatus.settings.time_signature;
+      if (editorDirty && !window.confirm("Discard unsaved groove changes?")) {
+        event.target.value = previous;
+        return;
+      }
+      await settleLiveDraftUpdates();
+      try {
+        const result = await api("/api/settings", {
+          method: "PATCH", body: JSON.stringify({ time_signature: event.target.value })
+        });
+        latestStatus = { ...latestStatus, settings: result.settings };
+        const pattern = (await api("/api/grooves/auto")).pattern;
+        editorAutoPatternKey = `${result.settings.time_signature}:${pattern.join("|")}`;
+        setEditorDraft(autoPatternToDraft(pattern, result.settings.time_signature), false);
+        queuePreviewUpdate();
+        await refreshStatus();
+      } catch (error) {
+        event.target.value = previous;
+        throw error;
+      }
+    }));
     for (const [id, setting] of [["input-device", "input_device"], ["output-device", "output_device"]]) {
       document.querySelector(`#${id}`).addEventListener("change", (event) => {
         updateSetting(setting, event.target.value === "" ? null : Number(event.target.value));
@@ -744,6 +807,14 @@
     document.querySelector("#drums-enabled").addEventListener("change", (event) => updateSetting("drums_enabled", event.target.checked));
     document.querySelector("#muted").addEventListener("change", (event) => updateSetting("muted", event.target.checked));
     document.querySelector("#lock-tempo").addEventListener("change", (event) => updateSetting("lock_tempo", event.target.checked));
+    for (const [id, factor] of [["tempo-half", 0.5], ["tempo-double", 2]]) {
+      document.querySelector(`#${id}`).addEventListener("click", () => withMessage(async () => {
+        paintStatus(await api("/api/tempo/octave", {
+          method: "POST",
+          body: JSON.stringify({ factor })
+        }));
+      }));
+    }
     const rangeTimers = new Map();
     for (const [id, setting] of [["intensity", "intensity"], ["master-level", "master_level"]]) {
       const range = document.querySelector(`#${id}`);

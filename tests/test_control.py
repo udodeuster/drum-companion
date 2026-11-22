@@ -7,10 +7,11 @@ from queue import Empty
 from time import monotonic
 from types import SimpleNamespace
 
-from drum_companion.control import DeviceRestartRequired, LiveAudioController
+from drum_companion.control import DeviceRestartRequired, LiveAudioController, LiveControlError
+from drum_companion.audio.groove import GrooveFollower
 from drum_companion.audio.output import PlaybackCoordinator
 from drum_companion.groove_library import GrooveLibrary, INSTRUMENTS, SavedGroove
-from drum_companion.models import GrooveDecision
+from drum_companion.models import AudioAnalysisObservation, GrooveDecision
 
 
 class IdleCapture:
@@ -172,6 +173,30 @@ class PreviewOutput(FakeOutput):
 
 class TestLiveAudioController(unittest.TestCase):
     """Test live audio controller behavior."""
+
+    def test_manual_octave_correction_respects_range_and_overrides_lock(self):
+        controller = LiveAudioController()
+        follower = GrooveFollower("rock", "tight", 0.8, lock_tempo=True)
+        follower.update(AudioAnalysisObservation(1, (1,), 120, 0.9, 0.5, 1))
+        controller._state = "running"
+        controller._follower = follower
+        controller._status["tempo_bpm"] = 120.0
+        self.assertEqual(controller.adjust_tempo_octave(0.5), 60)
+        self.assertEqual(controller.snapshot()["tempo_bpm"], 60)
+        self.assertEqual(
+            follower.update(AudioAnalysisObservation(2, (2,), 120, 0.9, 0.5, 1)).tempo_bpm,
+            60,
+        )
+        self.assertEqual(controller.adjust_tempo_octave(2), 120)
+        with self.assertRaisesRegex(LiveControlError, "BPM range"):
+            controller.adjust_tempo_octave(2)
+        self.assertEqual(controller.snapshot()["tempo_bpm"], 120)
+        for invalid in (True, 1, "2", None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                controller.adjust_tempo_octave(invalid)
+        controller._state = "stopped"
+        with self.assertRaises(LiveControlError):
+            controller.adjust_tempo_octave(0.5)
     def wait_for_state(self, controller, state):
         """Wait until the controller reaches the requested state.
 

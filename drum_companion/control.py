@@ -20,6 +20,7 @@ from drum_companion.audio.output import OutputError, PlaybackCoordinator, Sample
 from drum_companion.audio.scheduler import GrooveScheduler
 from drum_companion.groove_library import INSTRUMENTS, GrooveLibrary, SavedGroove
 from drum_companion.models import GrooveDecision
+from drum_companion.meter import get_meter
 
 
 class LiveControlError(RuntimeError):
@@ -47,6 +48,7 @@ class LiveSettings:
     max_tempo_bpm: int = 140
     muted: bool = False
     lock_tempo: bool = True
+    time_signature: str = "4/4"
 
 
 class LiveAudioController:
@@ -93,6 +95,7 @@ class LiveAudioController:
         self._stop_event = Event()
         self._capture: MicrophoneCapture | None = None
         self._output: SampleOutput | None = None
+        self._follower: GrooveFollower | None = None
         self._live_groove_draft: SavedGroove | None = None
         self._live_groove_draft_target: str | None = None
         self._last_detected_tempo_bpm: float | None = None
@@ -106,9 +109,12 @@ class LiveAudioController:
         self._status = {
             "tempo_bpm": None,
             "tempo_confidence": 0.0,
+            "tempo_octave_ambiguous": False,
+            "compound_pulse_ambiguous": False,
             "combined_energy": 0.0,
             "signal_active": False,
             "pattern": [],
+            "time_signature": "4/4",
         }
         self._validate_settings(self._settings)
 
@@ -140,12 +146,34 @@ class LiveAudioController:
             self._status = {
                 "tempo_bpm": None,
                 "tempo_confidence": 0.0,
+                "tempo_octave_ambiguous": False,
+                "compound_pulse_ambiguous": False,
                 "combined_energy": 0.0,
                 "signal_active": False,
                 "pattern": [],
+                "time_signature": self._settings.time_signature,
             }
             self._thread = Thread(target=self._run, name="drum-companion-audio", daemon=True)
             self._thread.start()
+
+    def adjust_tempo_octave(self, factor: object) -> float:
+        """Adjust the accepted live tempo while preserving the configured range."""
+        if isinstance(factor, bool) or not isinstance(factor, (int, float)) or factor not in (0.5, 2.0):
+            raise ValueError("factor must be 0.5 or 2")
+        with self._lock:
+            tempo = self._status["tempo_bpm"]
+            if (
+                self._state != "running" or self._follower is None
+                or isinstance(tempo, bool) or not isinstance(tempo, (int, float))
+            ):
+                raise LiveControlError("A live tempo must be detected before it can be adjusted")
+            adjusted = tempo * factor
+            if not self._settings.min_tempo_bpm <= adjusted <= self._settings.max_tempo_bpm:
+                raise LiveControlError("Adjusted tempo is outside the configured BPM range")
+            self._follower.set_manual_tempo(adjusted)
+            self._status["tempo_bpm"] = adjusted
+            self._last_detected_tempo_bpm = adjusted
+            return adjusted
 
     def stop(self, timeout: float = 5.0) -> None:
         """Stop the associated resource or event.
@@ -267,7 +295,13 @@ class LiveAudioController:
             selected = self._groove_library.get_groove(normalized["selected_groove_id"])
             if selected is None:
                 raise ValueError("The selected saved groove does not exist")
+            if "time_signature" in normalized and normalized["time_signature"] != selected.time_signature:
+                raise ValueError("Selected groove has a different time signature")
+            normalized["time_signature"] = selected.time_signature
         with self._lock:
+            if "time_signature" in normalized and "selected_groove_id" not in normalized:
+                if normalized["time_signature"] != self._settings.time_signature:
+                    normalized["selected_groove_id"] = None
             if self._state in {"starting", "running", "stopping"} and self._device_fields.intersection(normalized):
                 raise DeviceRestartRequired("Stop the live session before changing audio devices or drum playback")
             candidate = replace(self._settings, **normalized)
@@ -302,15 +336,21 @@ class LiveAudioController:
         Returns:
             None: No value is returned.
         """
-        if set(values) != {"selected_groove_id", "tracks", "levels"}:
+        if set(values) not in (
+            {"selected_groove_id", "tracks", "levels"},
+            {"selected_groove_id", "tracks", "levels", "time_signature"},
+        ):
             raise ValueError("A live groove draft must contain selected_groove_id, tracks, and levels")
         target = self._normalize_setting("selected_groove_id", values["selected_groove_id"])
         if not isinstance(values["tracks"], Mapping) or not isinstance(values["levels"], Mapping):
             raise ValueError("Groove tracks and levels must be objects")
-        draft = SavedGroove.create("Live edit", values["tracks"], values["levels"])
         with self._lock:
             if target != self._settings.selected_groove_id:
                 raise LiveControlError("The selected groove changed before its edit was applied")
+            time_signature = values.get("time_signature", "4/4")
+            if time_signature != self._settings.time_signature:
+                raise LiveControlError("The time signature changed before the edit was applied")
+            draft = SavedGroove.create("Live edit", values["tracks"], values["levels"], time_signature)
             self._live_groove_draft = draft
             self._live_groove_draft_target = target
 
@@ -365,6 +405,7 @@ class LiveAudioController:
                                 for instrument in INSTRUMENTS
                             },
                             "levels": dict(self._preview_draft.levels),
+                            "time_signature": self._preview_draft.time_signature,
                         }
                         if self._preview_draft is not None
                         else None
@@ -391,13 +432,15 @@ class LiveAudioController:
         with self._lock:
             current = self._status["pattern"]
             settings = self._settings
-        if current:
+            current_meter = self._status["time_signature"]
+        if current and current_meter == settings.time_signature:
             return list(current)
         return generate_accompaniment(
             settings.phrase,
             settings.style,
             settings.feel,
             settings.intensity,
+            settings.time_signature,
         )
 
     def save_saved_groove(self, values: Mapping[str, object]) -> dict[str, object]:
@@ -410,23 +453,28 @@ class LiveAudioController:
         Returns:
             dict[str, object]: The result produced by this operation.
         """
-        allowed = {"id", "name", "tracks", "levels"}
+        allowed = {"id", "name", "tracks", "levels", "time_signature"}
         if set(values) - allowed or not {"name", "tracks", "levels"}.issubset(values):
             raise ValueError("A groove must contain name, tracks, and levels, with only an optional id")
         if not isinstance(values["tracks"], Mapping) or not isinstance(values["levels"], Mapping):
             raise ValueError("Groove tracks and levels must be objects")
         if "id" in values:
+            existing = self._groove_library.get_groove(values["id"])
+            if existing is not None and values.get("time_signature", "4/4") != existing.time_signature:
+                raise ValueError("A saved groove's time signature cannot be changed; save a new groove instead")
             groove = SavedGroove(
                 id=values["id"],
                 name=values["name"],
                 tracks=values["tracks"],
                 levels=values["levels"],
+                time_signature=values.get("time_signature", "4/4"),
             )
         else:
             groove = SavedGroove.create(
                 name=values["name"],
                 tracks=values["tracks"],
                 levels=values["levels"],
+                time_signature=values.get("time_signature", "4/4"),
             )
         self._groove_library.save_groove(groove)
         return groove.to_dict()
@@ -463,7 +511,7 @@ class LiveAudioController:
         Returns:
             SavedGroove: The result produced by this operation.
         """
-        if set(values) - {"tracks", "levels", "tempo_bpm"} or not {
+        if set(values) - {"tracks", "levels", "tempo_bpm", "time_signature"} or not {
             "tracks",
             "levels",
         }.issubset(values):
@@ -472,7 +520,7 @@ class LiveAudioController:
             values["levels"], Mapping
         ):
             raise ValueError("Preview draft tracks and levels must be objects")
-        return SavedGroove.create("Preview", values["tracks"], values["levels"])
+        return SavedGroove.create("Preview", values["tracks"], values["levels"], values.get("time_signature", "4/4"))
 
     @staticmethod
     def _normalize_preview_tempo(value: object) -> float | None:
@@ -522,6 +570,7 @@ class LiveAudioController:
                 sample_rate=sample_rate,
                 start_frame=output.frame_position + lead_in_frames,
                 track_levels=draft.levels,
+                time_signature=draft.time_signature,
             )
 
             while not self._preview_stop_event.is_set():
@@ -536,6 +585,7 @@ class LiveAudioController:
                     holding_stable_tempo=False,
                     signal_active=True,
                     feel=settings.feel,
+                    time_signature=draft.time_signature,
                 )
                 scheduler.update_decision(
                     decision,
@@ -623,8 +673,10 @@ class LiveAudioController:
                 onset_timeout_bars=settings.onset_timeout_bars,
                 lock_pulse_octave=settings.drums_enabled,
                 lock_tempo=settings.lock_tempo,
+                time_signature=settings.time_signature,
             )
             with self._lock:
+                self._follower = follower
                 self._state = "running"
 
             while not self._stop_event.is_set():
@@ -640,6 +692,7 @@ class LiveAudioController:
                 follower.phrase = settings.phrase
                 follower.onset_timeout_bars = settings.onset_timeout_bars
                 follower.lock_tempo = settings.lock_tempo
+                follower.time_signature = settings.time_signature
                 if output is not None:
                     output.set_master_level(settings.master_level)
                     output.set_muted(settings.muted)
@@ -649,27 +702,37 @@ class LiveAudioController:
                         block.sample_rate,
                         min_tempo_bpm=settings.min_tempo_bpm,
                         max_tempo_bpm=settings.max_tempo_bpm,
+                        time_signature=settings.time_signature,
                     )
                 else:
                     analyzer.set_tempo_range(settings.min_tempo_bpm, settings.max_tempo_bpm)
+                    analyzer.time_signature = settings.time_signature
                 observation = analyzer.process_block(block)
                 if observation is None:
                     continue
 
-                decision = follower.update(observation)
+                selected_groove = self._groove_for_playback(settings) if coordinator is not None else None
                 with self._lock:
+                    decision = follower.update(observation)
+                    if coordinator is not None:
+                        coordinator.update(decision, selected_groove, observation=observation)
                     if decision.tempo_bpm is not None:
                         self._last_detected_tempo_bpm = decision.tempo_bpm
-                if coordinator is not None:
-                    selected_groove = self._groove_for_playback(settings)
-                    coordinator.update(decision, selected_groove)
-                with self._lock:
                     self._status = {
                         "tempo_bpm": decision.tempo_bpm,
                         "tempo_confidence": decision.tempo_confidence,
+                        "tempo_octave_ambiguous": (
+                            observation.tempo_octave_ambiguous and observation.signal_active
+                            and observation.tempo_bpm is not None
+                        ),
+                        "compound_pulse_ambiguous": (
+                            observation.compound_pulse_ambiguous and observation.signal_active
+                            and observation.tempo_bpm is not None
+                        ),
                         "combined_energy": observation.combined_energy,
                         "signal_active": decision.signal_active,
                         "pattern": list(decision.pattern),
+                        "time_signature": decision.time_signature,
                     }
         except (CaptureError, OutputError, OSError, ValueError) as exc:
             with self._lock:
@@ -687,6 +750,7 @@ class LiveAudioController:
             with self._lock:
                 self._capture = None
                 self._output = None
+                self._follower = None
                 if self._state != "error":
                     self._state = "stopped"
 
@@ -759,6 +823,9 @@ class LiveAudioController:
             if not isinstance(value, str) or value.lower() not in STYLE_PROFILES:
                 raise ValueError(f"style must be one of {', '.join(sorted(STYLE_PROFILES))}")
             return value.lower()
+        if name == "time_signature":
+            get_meter(value)
+            return value
         if name == "feel":
             if not isinstance(value, str) or value.lower() not in {"tight", "relaxed"}:
                 raise ValueError("feel must be tight or relaxed")

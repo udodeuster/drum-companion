@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 from drum_companion.groove_library import INSTRUMENTS, SavedGroove
+from drum_companion.meter import get_meter
 from drum_companion.models import AudioAnalysisObservation, GrooveDecision
 
 _OCTAVE_TEMPO_CONFIRMATION_SECONDS = 3.0
@@ -47,6 +48,7 @@ def pattern_to_events(
     *,
     bar_index: int = 0,
     feel: str = "tight",
+    time_signature: str = "4/4",
 ) -> tuple[DrumEvent, ...]:
     """Translate compact pattern cells into timed eighth-note events.
 
@@ -67,14 +69,22 @@ def pattern_to_events(
     if normalized_feel not in {"tight", "relaxed"}:
         raise ValueError(f"Unsupported feel: {feel}")
 
-    step_seconds = (15.0 if len(pattern) == 16 else 30.0) / tempo_bpm
+    meter = get_meter(time_signature)
+    if time_signature != "4/4" and len(pattern) not in (meter.automatic_steps, meter.editor_steps):
+        raise ValueError(f"Pattern length is invalid for {time_signature}")
+    subdivisions = (
+        len(pattern) / meter.beats
+        if time_signature != "4/4"
+        else (4 if len(pattern) == 16 else 2)
+    )
+    step_seconds = 60.0 / tempo_bpm / subdivisions
     events: list[DrumEvent] = []
     for step_index, cell in enumerate(pattern):
         tokens = set(cell)
         accented = "A" in tokens
         offset_seconds = step_index * step_seconds
-        swing_step = step_index % (4 if len(pattern) == 16 else 2)
-        if normalized_feel == "relaxed" and swing_step == (2 if len(pattern) == 16 else 1):
+        swing_step = step_index % (4 if len(pattern) == meter.editor_steps else 2)
+        if time_signature != "6/8" and normalized_feel == "relaxed" and swing_step == (2 if len(pattern) == meter.editor_steps else 1):
             offset_seconds += 0.05 * 60.0 / tempo_bpm
         instruments: list[str] = []
         if "K" in tokens:
@@ -151,11 +161,13 @@ def saved_groove_to_pattern(groove: SavedGroove) -> tuple[str, ...]:
     return tuple(
         "".join(token for instrument, token in tokens.items() if groove.tracks[instrument][step])
         or "----"
-        for step in range(16)
+        for step in range(get_meter(groove.time_signature).editor_steps)
     )
 
 
-def build_pattern(style: str, feel: str, intensity: float, bars: int = 1) -> list[str]:
+def build_pattern(
+    style: str, feel: str, intensity: float, bars: int = 1, time_signature: str = "4/4"
+) -> list[str]:
     """Generate a simple groove pattern for the UI and validation scaffold.
 
     Args:
@@ -171,6 +183,8 @@ def build_pattern(style: str, feel: str, intensity: float, bars: int = 1) -> lis
     normalized_feel = feel.lower()
     if normalized_style not in STYLE_PROFILES:
         raise ValueError(f"Unsupported style: {style}")
+    if time_signature != "4/4":
+        return generate_accompaniment("verse", style, feel, intensity, time_signature) * bars
 
     profile = STYLE_PROFILES[normalized_style]
     pattern: list[str] = []
@@ -193,7 +207,9 @@ def build_pattern(style: str, feel: str, intensity: float, bars: int = 1) -> lis
     return pattern
 
 
-def generate_accompaniment(phrase: str, style: str, feel: str, intensity: float) -> list[str]:
+def generate_accompaniment(
+    phrase: str, style: str, feel: str, intensity: float, time_signature: str = "4/4"
+) -> list[str]:
     """Create a phrase-aware accompaniment pattern tailored to a solo-performance...
 
     Args:
@@ -214,6 +230,21 @@ def generate_accompaniment(phrase: str, style: str, feel: str, intensity: float)
     profile = STYLE_PROFILES[normalized_style]
     density_boost = 1.25 if normalized_phrase == "chorus" else 1.0
     effective_intensity = max(0.0, min(1.0, intensity)) * profile["density"] * density_boost
+
+    if time_signature != "4/4":
+        meter = get_meter(time_signature)
+        steps = []
+        for index in range(meter.automatic_steps):
+            beat_start = index % meter.eighths_per_beat == 0
+            kick = "K" if index == 0 and effective_intensity > 0 else "-"
+            snare = "S" if beat_start and index != 0 and effective_intensity > 0 else "-"
+            hat = "H" if effective_intensity > 0.2 and (
+                normalized_style != "folk" or beat_start
+            ) else "-"
+            accent = "A" if index == 0 and effective_intensity > 0.6 else "-"
+            extra = "X" if normalized_style == "folk" and not beat_start and effective_intensity > 0.4 else ""
+            steps.append(f"{accent}{kick}{snare}{hat}{extra}")
+        return steps
 
     steps: list[str] = []
     for index in range(8):
@@ -253,6 +284,7 @@ class GrooveFollower:
         onset_timeout_bars: int = 1,
         lock_pulse_octave: bool = False,
         lock_tempo: bool = False,
+        time_signature: str = "4/4",
     ) -> None:
         """Initialize the instance.
 
@@ -281,15 +313,19 @@ class GrooveFollower:
         self.lock_pulse_octave = lock_pulse_octave
         # Keeps the first reliable tempo for the whole session.
         self.lock_tempo = lock_tempo
+        get_meter(time_signature)
+        self.time_signature = time_signature
         self._pause_started_seconds: float | None = None
         self._last_stable_tempo: float | None = None
         self._last_detected_onset: float | None = None
         self._last_pattern: tuple[str, ...] | None = None
+        self._last_pattern_meter = time_signature
         self._last_effective_intensity = 0.0
         self._pending_octave_tempo: float | None = None
         self._pending_octave_observations = 0
         self._pending_octave_since_seconds: float | None = None
         self._free_tempo_until = -math.inf
+        self._manual_octave_selected = False
 
     def update(self, observation: AudioAnalysisObservation) -> GrooveDecision:
         """Handle update.
@@ -305,7 +341,7 @@ class GrooveFollower:
             self._last_detected_onset = max(observation.onset_times_seconds)
 
         onset_timeout_seconds = (
-            240.0 * self.onset_timeout_bars / self._last_stable_tempo
+            60.0 * get_meter(self.time_signature).beats * self.onset_timeout_bars / self._last_stable_tempo
             if self._last_stable_tempo is not None
             else None
         )
@@ -326,6 +362,7 @@ class GrooveFollower:
             and not observation.discontinuity
             and observation.tempo_bpm is not None
             and observation.tempo_confidence >= 0.35
+            and (self._last_stable_tempo is not None or not observation.tempo_octave_pending)
         )
         tempo_update_accepted = False
         if reliable and observation.tempo_bpm is not None:
@@ -335,13 +372,37 @@ class GrooveFollower:
             if anchor is None:
                 self._accept_tempo(candidate)
                 tempo_update_accepted = True
-            elif self.lock_tempo or (is_octave and self.lock_pulse_octave):
-                pass
+            elif self.lock_tempo or (
+                is_octave and (
+                    self.lock_pulse_octave or self._manual_octave_selected
+                    or observation.tempo_octave_ambiguous
+                )
+            ):
+                self._clear_pending_tempo()
             elif observation.timestamp_seconds < self._free_tempo_until:
                 self._accept_tempo(candidate)
                 tempo_update_accepted = True
             elif not is_octave and abs(candidate / anchor - 1.0) <= _TEMPO_ANCHOR_BAND:
-                self._clear_pending_tempo()
+                if abs(candidate / anchor - 1.0) <= 0.01:
+                    self._clear_pending_tempo()
+                else:
+                    if (
+                        self._pending_octave_tempo is None
+                        or abs(candidate / self._pending_octave_tempo - 1.0) > 0.05
+                    ):
+                        self._pending_octave_tempo = candidate
+                        self._pending_octave_since_seconds = observation.timestamp_seconds
+                        self._pending_octave_observations = 1
+                    else:
+                        self._pending_octave_tempo = candidate
+                        self._pending_octave_observations += 1
+                    if (
+                        self._pending_octave_observations >= 3
+                        and self._pending_octave_since_seconds is not None
+                        and observation.timestamp_seconds - self._pending_octave_since_seconds >= 3.0
+                    ):
+                        self._last_stable_tempo += 0.2 * (candidate - anchor)
+                        tempo_update_accepted = True
             else:
                 # A different tempo must persist before it replaces the anchor.
                 if (
@@ -378,6 +439,11 @@ class GrooveFollower:
                 self._free_tempo_until = observation.timestamp_seconds + _TEMPO_REANCHOR_SECONDS
             self._pause_started_seconds = None
 
+        if self._last_pattern is not None and self._last_pattern_meter != self.time_signature:
+            self._last_pattern = tuple(generate_accompaniment(
+                self.phrase, self.style, self.feel, self._last_effective_intensity, self.time_signature
+            ))
+            self._last_pattern_meter = self.time_signature
         kick_only = False
         if not musical_activity_active and self._last_pattern is not None:
             effective_intensity = self._last_effective_intensity
@@ -404,10 +470,12 @@ class GrooveFollower:
                     self.style,
                     self.feel,
                     effective_intensity,
+                    self.time_signature,
                 )
             )
             if musical_activity_active:
                 self._last_pattern = pattern
+                self._last_pattern_meter = self.time_signature
                 self._last_effective_intensity = effective_intensity
         return GrooveDecision(
             tempo_bpm=self._last_stable_tempo,
@@ -419,6 +487,7 @@ class GrooveFollower:
             musical_activity_active=musical_activity_active,
             feel=self.feel,
             kick_only=kick_only,
+            time_signature=self.time_signature,
         )
 
     def _accept_tempo(self, tempo_bpm: float) -> None:
@@ -432,6 +501,13 @@ class GrooveFollower:
         """
         self._last_stable_tempo = tempo_bpm
         self._clear_pending_tempo()
+
+    def set_manual_tempo(self, tempo_bpm: float) -> None:
+        """Replace the tempo anchor even when automatic following is locked."""
+        if not math.isfinite(tempo_bpm) or tempo_bpm <= 0:
+            raise ValueError("tempo_bpm must be positive and finite")
+        self._accept_tempo(tempo_bpm)
+        self._manual_octave_selected = True
 
     def _clear_pending_tempo(self) -> None:
         """Handle clear pending tempo.
@@ -455,7 +531,9 @@ class GrooveFollower:
         """
         if self._pause_started_seconds is None or self._last_stable_tempo is None:
             return 0.0
-        return (timestamp_seconds - self._pause_started_seconds) * self._last_stable_tempo / 240.0
+        return (timestamp_seconds - self._pause_started_seconds) * self._last_stable_tempo / (
+            60.0 * get_meter(self.time_signature).beats
+        )
 
     @staticmethod
     def _is_octave_tempo_change(stable_tempo: float, candidate_tempo: float) -> bool:

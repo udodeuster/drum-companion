@@ -11,6 +11,7 @@ import soundfile as sf
 
 from drum_companion.audio.input import AudioBlock
 from drum_companion.models import AudioAnalysisObservation, PerformanceContext
+from drum_companion.meter import get_meter
 
 
 def estimate_performance_context(
@@ -43,6 +44,135 @@ def estimate_performance_context(
     )
 
 
+def _onset_strengths(
+    onset_times: np.ndarray, onset_envelope: np.ndarray, sample_rate: int, hop_length: int
+) -> np.ndarray:
+    frames = librosa.time_to_frames(onset_times, sr=sample_rate, hop_length=hop_length)
+    return np.array([
+        np.max(onset_envelope[max(0, frame - 1):min(len(onset_envelope), frame + 2)])
+        for frame in frames
+    ])
+
+
+def _onset_grid(
+    onset_times: np.ndarray, strengths: np.ndarray, period: float, tolerance: float
+) -> dict[int, tuple[float, float]]:
+    phase = max(
+        onset_times,
+        key=lambda t: float(np.sum(strengths[
+            np.abs((onset_times - t + period / 2) % period - period / 2) <= tolerance
+        ])),
+    )
+    indices = np.rint((onset_times - phase) / period).astype(int)
+    aligned = np.abs(onset_times - (phase + indices * period)) <= tolerance
+    grid: dict[int, tuple[float, float]] = {}
+    for index, timestamp, strength in zip(indices[aligned], onset_times[aligned], strengths[aligned]):
+        if index not in grid or strength > grid[index][1]:
+            grid[index] = (float(timestamp), float(strength))
+    return grid
+
+
+def _grid_energies(
+    grid: dict[int, tuple[float, float]], samples: np.ndarray, sample_rate: int
+) -> dict[int, float]:
+    energies = {}
+    for index, (timestamp, _) in grid.items():
+        start = max(0, round((timestamp - 0.06) * sample_rate))
+        end = min(len(samples), round((timestamp + 0.06) * sample_rate))
+        if end > start:
+            energies[index] = float(np.sqrt(np.mean(np.square(samples[start:end], dtype=np.float64))))
+    return energies
+
+
+def _resolve_compound_pulse(
+    tempo: float,
+    onset_times: np.ndarray,
+    onset_envelope: np.ndarray,
+    samples: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+    min_tempo: float,
+    max_tempo: float,
+) -> tuple[float, np.ndarray] | None:
+    """Find a three-eighth grouping only when its accents support it."""
+    if len(onset_times) < 9 or tempo <= 0:
+        return None
+    strengths = _onset_strengths(onset_times, onset_envelope, sample_rate, hop_length)
+    for fast in (tempo * 2, tempo, tempo / 2):
+        if not min_tempo <= fast / 3 <= max_tempo:
+            continue
+        period = 60.0 / fast
+        tolerance = min(0.06, period * 0.2)
+        grid = _onset_grid(onset_times, strengths, period, tolerance)
+        if len(grid) < 9 or len(grid) / (max(grid) - min(grid) + 1) < 0.8:
+            continue
+        groups: list[list[float]] = [[], [], []]
+        for index, energy in _grid_energies(grid, samples, sample_rate).items():
+            groups[index % 3].append(energy)
+        if any(len(group) < 3 for group in groups):
+            continue
+        means = [float(np.mean(group)) for group in groups]
+        strongest = int(np.argmax(means))
+        if means[strongest] <= 0 or max(means[i] for i in range(3) if i != strongest) > 0.7 * means[strongest]:
+            continue
+        beats = np.array([grid[index][0] for index in sorted(grid) if index % 3 == strongest])
+        selected_indices = np.array([index for index in sorted(grid) if index % 3 == strongest])
+        span = float(beats[-1] - beats[0])
+        count = (selected_indices[-1] - selected_indices[0]) / 3
+        if span > 0 and count > 0:
+            measured = 60.0 * count / span
+            if min_tempo <= measured <= max_tempo:
+                return measured, beats
+    return None
+
+
+def _resolve_strum_octave(
+    tempo: float,
+    onset_times: np.ndarray,
+    onset_envelope: np.ndarray,
+    samples: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+    min_tempo: float,
+    max_tempo: float,
+) -> tuple[float, bool, np.ndarray | None]:
+    """Compare alternating grid attacks while ignoring extra string onsets."""
+    alternative_in_range = (
+        min_tempo <= tempo / 2.0 <= max_tempo
+        or min_tempo <= tempo * 2.0 <= max_tempo
+    )
+    if len(onset_times) < 6:
+        return tempo, alternative_in_range, None
+    strengths = _onset_strengths(onset_times, onset_envelope, sample_rate, hop_length)
+    for fast in (tempo * 2.0, tempo):
+        slow = fast / 2.0
+        if not (min_tempo <= slow <= max_tempo and min_tempo <= fast <= max_tempo):
+            continue
+        period = 60.0 / fast
+        tolerance = min(0.065, period * 0.18)
+        grid = _onset_grid(onset_times, strengths, period, tolerance)
+        if len(grid) < 6:
+            continue
+        first, last = min(grid), max(grid)
+        if len(grid) / (last - first + 1) < 0.8:
+            continue
+        energies = _grid_energies(grid, samples, sample_rate)
+        even = [energy for index, energy in energies.items() if index % 2 == 0]
+        odd = [energy for index, energy in energies.items() if index % 2 != 0]
+        if len(even) < 3 or len(odd) < 3:
+            continue
+        even_mean, odd_mean = float(np.mean(even)), float(np.mean(odd))
+        if max(even_mean, odd_mean) <= 0:
+            return tempo, True, None
+        contrast = abs(even_mean - odd_mean) / max(even_mean, odd_mean)
+        if contrast >= 0.3:
+            parity = 0 if even_mean > odd_mean else 1
+            beats = np.array([grid[index][0] for index in sorted(grid) if index % 2 == parity])
+            return slow, False, beats
+        return tempo, True, None
+    return tempo, alternative_in_range, None
+
+
 class AudioAnalyzer:
     """Produce rolling observations from audio blocks on a non-capture thread."""
 
@@ -55,6 +185,7 @@ class AudioAnalyzer:
         hop_length: int = 512,
         min_tempo_bpm: float = 60.0,
         max_tempo_bpm: float = 180.0,
+        time_signature: str = "4/4",
     ) -> None:
         """Initialize the instance.
 
@@ -73,6 +204,8 @@ class AudioAnalyzer:
         if sample_rate <= 0 or window_seconds <= 0 or update_interval_seconds <= 0:
             raise ValueError("sample rate and analysis durations must be positive")
         self.set_tempo_range(min_tempo_bpm, max_tempo_bpm)
+        get_meter(time_signature)
+        self.time_signature = time_signature
         self.sample_rate = sample_rate
         self.window_samples = int(sample_rate * window_seconds)
         self.update_interval_seconds = update_interval_seconds
@@ -181,13 +314,14 @@ class AudioAnalyzer:
         if new_onsets:
             self._last_emitted_onset = new_onsets[-1]
 
-        tempo_values, _ = librosa.beat.beat_track(
+        tempo_values, beat_times = librosa.beat.beat_track(
             onset_envelope=onset_envelope,
             sr=self.sample_rate,
             hop_length=self.hop_length,
             units="time",
         )
         tempo_bpm = float(np.asarray(tempo_values).reshape(-1)[0])
+        beat_tempo = tempo_bpm
         if np.isfinite(tempo_bpm) and tempo_bpm > 0:
             while tempo_bpm < self.min_tempo_bpm:
                 tempo_bpm *= 2.0
@@ -196,8 +330,31 @@ class AudioAnalyzer:
         else:
             tempo_bpm = 0.0
 
+        tempo_octave_ambiguous = False
+        accented_beats = None
+        compound = None
+        if self.time_signature == "6/8" and np.isfinite(beat_tempo) and beat_tempo > 0:
+            compound = _resolve_compound_pulse(
+                beat_tempo, np.asarray(local_onsets), onset_envelope, window,
+                self.sample_rate, self.hop_length, self.min_tempo_bpm, self.max_tempo_bpm,
+            )
+        if compound is not None:
+            tempo_bpm, beat_times = compound
+            beat_tempo = tempo_bpm
+        elif tempo_bpm > 0:
+            tempo_bpm, tempo_octave_ambiguous, accented_beats = _resolve_strum_octave(
+                tempo_bpm, np.asarray(local_onsets), onset_envelope, window,
+                self.sample_rate, self.hop_length, self.min_tempo_bpm, self.max_tempo_bpm,
+            )
+            if accented_beats is not None:
+                beat_times = accented_beats
+                beat_tempo = tempo_bpm
+
         intervals = np.diff(np.asarray(local_onsets, dtype=np.float64))
-        intervals = intervals[(intervals >= 0.25) & (intervals <= 2.0)]
+        pulse_intervals = intervals[(intervals >= 0.25) & (intervals <= 2.0)]
+        if len(pulse_intervals) < 2:
+            pulse_intervals = intervals[(intervals >= 0.125) & (intervals <= 2.0)]
+        intervals = pulse_intervals
         if len(intervals) < 2 or tempo_bpm <= 0:
             tempo_bpm_value = None
             tempo_confidence = 0.0
@@ -209,6 +366,48 @@ class AudioAnalyzer:
                 tempo_confidence *= float(np.exp(-1.5 * (silence_duration - 0.7)))
             tempo_bpm_value = tempo_bpm if tempo_confidence >= 0.15 else None
 
+        beat_monotonic = None
+        beat_times = np.asarray(beat_times).reshape(-1)
+        if (
+            block.capture_monotonic_seconds is not None
+            and beat_times.size
+            and np.isfinite(beat_tempo)
+            and beat_tempo > 0
+            and signal_active
+            and tempo_confidence >= 0.35
+            and silence_duration <= 0.7
+            and not block.discontinuity
+        ):
+            matches = []
+            for beat in beat_times:
+                nearest = min(local_onsets, key=lambda onset: abs(onset - beat), default=None)
+                if (
+                    nearest is not None
+                    and abs(nearest - beat) <= 0.1
+                    and (not matches or nearest > matches[-1][1])
+                ):
+                    matches.append((float(beat), float(nearest)))
+            nearest_onset = matches[-1][1] if matches else None
+            beat_absolute = window_start + float(nearest_onset) if nearest_onset is not None else -1.0
+            if len(matches) >= 3:
+                beat_span = matches[-1][0] - matches[0][0]
+                onset_span = matches[-1][1] - matches[0][1]
+                beat_count = round(beat_span * beat_tempo / 60.0)
+                if beat_count > 0 and onset_span > 0:
+                    beat_tempo = 60.0 * beat_count / onset_span
+            if (
+                nearest_onset is not None
+                and len(matches) >= 3
+                and 0 <= timestamp - beat_absolute <= 2.0 * 60.0 / beat_tempo
+            ):
+                beat_monotonic = (
+                    block.capture_monotonic_seconds
+                    + samples.size / self.sample_rate
+                    - (timestamp - beat_absolute)
+                )
+                if beat_monotonic < 0:
+                    beat_monotonic = None
+
         return AudioAnalysisObservation(
             timestamp_seconds=timestamp,
             onset_times_seconds=new_onsets,
@@ -219,6 +418,18 @@ class AudioAnalyzer:
             signal_active=signal_active,
             phrase_break_confidence=phrase_break_confidence,
             discontinuity=block.discontinuity,
+            beat_monotonic_seconds=beat_monotonic,
+            beat_tempo_bpm=beat_tempo if beat_monotonic is not None else None,
+            tempo_octave_ambiguous=tempo_octave_ambiguous,
+            compound_pulse_ambiguous=self.time_signature == "6/8" and compound is None,
+            tempo_octave_pending=(
+                window.size < min(self.window_samples, self.sample_rate * 3)
+                and tempo_bpm_value is not None
+                and (
+                    self.min_tempo_bpm <= tempo_bpm / 2 <= self.max_tempo_bpm
+                    or self.min_tempo_bpm <= tempo_bpm * 2 <= self.max_tempo_bpm
+                )
+            ),
         )
 
     def _trim_window(self) -> None:

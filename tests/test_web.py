@@ -60,6 +60,9 @@ class StubController:
         """
         self.state = "stopped"
 
+    def adjust_tempo_octave(self, factor):
+        return self.groove_controller.adjust_tempo_octave(factor)
+
     def update_settings(self, values):
         """Update settings.
 
@@ -242,6 +245,28 @@ class TestControlWebServer(unittest.TestCase):
         except HTTPError as error:
             return error.code, error.headers.get_content_type(), error.read()
 
+    def test_tempo_octave_endpoint_authenticates_and_reports_errors(self):
+        path = "/api/tempo/octave"
+        status, _, _ = self.request(path, method="POST", payload={"factor": 0.5})
+        self.assertEqual(status, 401)
+        status, _, _ = self.request(path, method="POST", payload={}, authenticated=True)
+        self.assertEqual(status, 400)
+        status, _, body = self.request(
+            path, method="POST", payload={"factor": 0.5}, authenticated=True
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("live tempo", json.loads(body)["error"])
+        with patch.object(self.controller, "adjust_tempo_octave") as adjust:
+            status, _, _ = self.request(
+                path, method="POST", payload={"factor": 2}, authenticated=True
+            )
+        self.assertEqual(status, 200)
+        adjust.assert_called_once_with(2)
+        _, _, page = self.request("/")
+        self.assertIn(b'id="tempo-half"', page)
+        self.assertIn(b'id="tempo-double"', page)
+        self.assertIn(b'id="tempo-ambiguity"', page)
+
     def test_serves_control_page_and_requires_authentication_for_status(self):
         """Exercise the `serves control page and requires authentication for status`...
 
@@ -311,11 +336,11 @@ class TestControlWebServer(unittest.TestCase):
         self.assertNotIn(b"core kick and backbeat remain above zero", page)
         self.assertNotIn(b"three reliable estimates agree", page)
         self.assertIn(b"repeat(16, minmax(30px, 1fr))", page)
-        self.assertIn(b"step < 16", page)
+        self.assertIn(b"step < editorDraft.tracks[instrument].length", page)
         groove_section_start = page.index(b'<section aria-labelledby="groove-heading">')
         groove_section_end = page.index(b"</section>", groove_section_start)
         groove_section = page[groove_section_start:groove_section_end]
-        self.assertNotIn(b'class="hint"', groove_section)
+        self.assertIn(b"6/8 BPM counts dotted quarter notes", groove_section)
         self.assertLess(groove_section_start, page.index(b'id="step-grid-rows"'))
         self.assertLess(page.index(b'id="step-grid-rows"'), groove_section_end)
         self.assertNotIn(b'id="open-groove-editor"', page)
@@ -329,7 +354,7 @@ class TestControlWebServer(unittest.TestCase):
         self.assertIn(b"setEditorDraft(await selectedGrooveDraft(grooveId), false);", page)
         self.assertIn(b"autoPatternToDraft(pattern)", page)
         self.assertIn(b"await loadSelectedGrooveDraft(status.settings.selected_groove_id);", page)
-        self.assertIn(b"if (!settings.selected_groove_id && !editorDirty && status.pattern.length)", page)
+        self.assertIn(b"status.time_signature === settings.time_signature", page)
         self.assertIn(b'if (editorDirty && !window.confirm("Discard unsaved groove changes?"))', page)
         self.assertIn(b"select.value = previousSelection;", page)
         self.assertIn(b"const draft = await selectedGrooveDraft(grooveId);", page)

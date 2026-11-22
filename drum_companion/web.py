@@ -161,6 +161,11 @@ class ControlRequestHandler(BaseHTTPRequestHandler):
             elif path == "/api/stop":
                 self.server.controller.stop()
                 self._send_json(200, self.server.controller.snapshot())
+            elif path == "/api/tempo/octave":
+                if set(payload) != {"factor"}:
+                    raise ValueError("Expected a factor of 0.5 or 2")
+                self.server.controller.adjust_tempo_octave(payload["factor"])
+                self._send_json(200, self.server.controller.snapshot())
             elif path == "/api/grooves":
                 groove = self.server.controller.save_saved_groove(payload)
                 self._send_json(200, {"groove": groove})
