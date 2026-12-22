@@ -84,13 +84,15 @@ divided into three eighth-note steps.
 
 Deterministic generated-pulse tests verify 60, 90, and 120 BPM within ±5 BPM
 and within six seconds. This is a test target, not a guarantee for every room
-or instrument. On the Samsung A54, a reliable reading appeared while the
-drums were playing; muting playback and allowing the input to go
-quiet cleared the displayed tempo. Tempo range, half-time correction, phase
-following, and pause transitions were also checked on the A54 and behaved as
-expected in a quiet environment. Speaker bleed and background noise such as a
-fan can disrupt reliable onset detection. Headphones and a quiet room are
-recommended; real guitar performance has not yet been acoustically benchmarked.
+or instrument. On a Samsung A54, a guitar test at a metronome setting of
+65 BPM produced estimates of 64–67 BPM for several seconds, with intermittent
+uncertainty later in the test. The performer confirmed that accompaniment
+started in time, followed their playing, adapted to a pause, and resumed.
+Locked-screen playback, notification stop, and manual resume after an audio
+interruption were also checked on that device. Speaker bleed and background
+noise such as a fan can disrupt reliable onset detection. Headphones and a
+quiet room are recommended; other tempos, playing styles, and devices have not
+been comprehensively benchmarked.
 
 ## Live musical controls
 
