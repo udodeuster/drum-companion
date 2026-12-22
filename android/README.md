@@ -48,6 +48,9 @@ after attacks stop.
 The noise-floor adjustment pauses while input remains above the detection
 threshold and resumes after 2.2 seconds below it. This prevents sustained
 guitar sound from continually raising the threshold above subsequent attacks.
+The tracker also considers a sustained level rise across several short audio
+blocks, while still requiring a significant increase before accepting an
+attack.
 When stronger attacks stand out from quieter subdivisions, the tracker looks
 for a consistent pulse in the stronger attacks and uses those attacks for beat
 alignment. It can also follow a consistent beat pattern among intermediate

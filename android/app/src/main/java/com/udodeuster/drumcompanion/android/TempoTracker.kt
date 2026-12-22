@@ -19,10 +19,14 @@ internal class TempoTracker(
 ) {
     private val intervals = ArrayDeque<Double>()
     private val onsets = ArrayDeque<Onset>()
+    private val recentRms = ArrayDeque<RmsSample>()
     private var gridCandidate: GridCandidate? = null
     private var gridAmbiguous = false
     private var noiseFloor = 0.003f
     private var previousRms = 0f
+    private var risingBlocks = 0
+    private var attackArmed = true
+    private var peakSinceAttack = 0f
     private var lastOnsetSeconds: Double? = null
     private var lastSignalSeconds = Double.NEGATIVE_INFINITY
 
@@ -34,7 +38,24 @@ internal class TempoTracker(
 
     fun observe(rms: Float, timestampSeconds: Double): TempoEstimate {
         val threshold = onsetThreshold
-        val isAttack = rms >= threshold && rms >= maxOf(threshold, previousRms * 1.45f)
+        while (recentRms.isNotEmpty() && timestampSeconds - recentRms.first().seconds > ATTACK_HISTORY_SECONDS) {
+            recentRms.removeFirst()
+        }
+        val recentMinimum = recentRms.minOfOrNull { it.rms } ?: 0f
+        if (!attackArmed) {
+            peakSinceAttack = maxOf(peakSinceAttack, rms)
+            if (rms <= peakSinceAttack * ATTACK_REARM_FRACTION) attackArmed = true
+        }
+        risingBlocks = if (rms > previousRms) risingBlocks + 1 else 0
+        val immediateAttack = rms >= maxOf(threshold, previousRms * ATTACK_RISE_FACTOR)
+        val gradualAttack = attackArmed && risingBlocks >= MIN_GRADUAL_RISE_BLOCKS &&
+            rms >= maxOf(threshold, recentMinimum * ATTACK_RISE_FACTOR)
+        val isAttack = rms >= threshold && (immediateAttack || gradualAttack)
+        if (isAttack) {
+            attackArmed = false
+            peakSinceAttack = rms
+        }
+        recentRms.addLast(RmsSample(timestampSeconds, rms))
 
         if (rms >= threshold) {
             lastSignalSeconds = timestampSeconds
@@ -228,9 +249,14 @@ internal class TempoTracker(
 
     private data class Onset(val seconds: Double, val strength: Float)
     private data class GridCandidate(val intervals: List<Double>, val beatOnsetSeconds: Double)
+    private data class RmsSample(val seconds: Double, val rms: Float)
 
     private companion object {
         const val MIN_ONSET_INTERVAL_SECONDS = 0.16
+        const val ATTACK_HISTORY_SECONDS = 0.10
+        const val ATTACK_RISE_FACTOR = 1.45f
+        const val ATTACK_REARM_FRACTION = 0.8f
+        const val MIN_GRADUAL_RISE_BLOCKS = 4
         const val MIN_INTERVAL_SECONDS = 0.24
         const val MAX_INTERVAL_SECONDS = 2.2
         const val MIN_INTERVALS = 3

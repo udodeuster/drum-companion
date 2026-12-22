@@ -58,6 +58,48 @@ class TempoTrackerTest {
     }
 
     @Test
+    fun gradualAttacksAboveASustainedLevelProduceAPulse() {
+        val tracker = TempoTracker()
+        val levels = listOf(0.020f, 0.023f, 0.026f, 0.029f, 0.032f, 0.035f, 0.030f, 0.025f)
+        val estimates = (0 until 50 * DURATION_SECONDS).map { frame ->
+            val rms = levels.getOrElse(frame % 50) { 0.020f }
+            TimedEstimate(frame / 50.0, tracker.observe(rms, frame / 50.0))
+        }
+        val reliable = estimates.firstOrNull { it.estimate.bpm != null }
+
+        assertTrue("Gradual attacks should establish a pulse", reliable != null)
+        assertTrue(abs((reliable?.estimate?.bpm ?: 0) - 60) <= 5)
+        assertTrue((reliable?.timestampSeconds ?: Double.POSITIVE_INFINITY) <= 6.0)
+        assertTrue(estimates.last().estimate.lastOnsetSeconds!! >= 7.0)
+    }
+
+    @Test
+    fun smallGradualLevelChangesDoNotProduceAPulse() {
+        val tracker = TempoTracker()
+        val levels = listOf(0.020f, 0.021f, 0.022f, 0.023f, 0.024f, 0.025f, 0.024f, 0.022f)
+        val estimates = (0 until 50 * DURATION_SECONDS).map { frame ->
+            tracker.observe(levels.getOrElse(frame % 50) { 0.020f }, frame / 50.0)
+        }
+
+        assertTrue(estimates.all { it.bpm == null })
+    }
+
+    @Test
+    fun suddenAttacksRemainDetectableWithoutAFullLevelDrop() {
+        val tracker = TempoTracker()
+        val estimates = (0 until 50 * 4).map { frame ->
+            val rms = when {
+                frame == 0 -> 0.04f
+                frame % 25 == 0 -> 0.055f
+                else -> 0.035f
+            }
+            tracker.observe(rms, frame / 50.0)
+        }
+
+        assertTrue(estimates.any { it.bpm == 120 })
+    }
+
+    @Test
     fun quietBackgroundCanRaiseTheNoiseFloorAfterActivityStops() {
         val tracker = TempoTracker()
         repeat(300) { frame ->
