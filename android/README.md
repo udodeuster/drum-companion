@@ -73,7 +73,10 @@ the current phase; audio already rendered or queued is not moved.
 
 After tempo has been established, the default onset timeout is one bar in the
 selected meter: four quarter-note beats in 4/4, three in 3/4, or two
-dotted-quarter beats in 6/8. The accepted tempo is held during a pause. The
+dotted-quarter beats in 6/8. Once a pulse is established, detected attacks keep
+the groove active even when their timing is too irregular for a reliable tempo
+estimate. The accepted tempo and phase are held while tempo is uncertain.
+The accepted tempo is held during a pause. The
 full groove continues for one additional paused bar, then its level fades to
 75%; after five paused bars the accompaniment becomes kick-only. A reliable
 pulse restores the full groove. This musical pause behavior is separate from
@@ -90,9 +93,11 @@ uncertainty later in the test. The performer confirmed that accompaniment
 started in time, followed their playing, adapted to a pause, and resumed.
 Locked-screen playback, notification stop, and manual resume after an audio
 interruption were also checked on that device. Speaker bleed and background
-noise such as a fan can disrupt reliable onset detection. Headphones and a
-quiet room are recommended; other tempos, playing styles, and devices have not
-been comprehensively benchmarked.
+noise such as a fan can disrupt reliable onset detection. In particular, a
+loud Bluetooth speaker can be detected as continuing activity and prevent the
+groove from fading during a pause. Headphones or a lower speaker volume can
+reduce this problem. Other tempos, playing styles, and devices have not been
+comprehensively benchmarked.
 
 ## Live musical controls
 

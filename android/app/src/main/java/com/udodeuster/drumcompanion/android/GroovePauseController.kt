@@ -10,7 +10,7 @@ internal class GroovePauseController(
     private val onsetTimeoutBars: Int = DEFAULT_ONSET_TIMEOUT_BARS,
 ) {
     private var lastStableTempoBpm: Int? = null
-    private var lastReliableOnsetSeconds: Double? = null
+    private var lastActiveOnsetSeconds: Double? = null
     private var pauseStartedSeconds: Double? = null
 
     init {
@@ -28,19 +28,25 @@ internal class GroovePauseController(
         beatsPerBar: Int = DEFAULT_BEATS_PER_BAR,
     ): GroovePauseState {
         require(beatsPerBar > 0) { "Beats per bar must be positive." }
-        if (detectedTempoBpm != null && confidence >= MIN_RELIABLE_CONFIDENCE && onsetSeconds != null) {
+        val reliableInput = detectedTempoBpm != null && confidence >= MIN_RELIABLE_CONFIDENCE && onsetSeconds != null
+        if (reliableInput) {
             lastStableTempoBpm = acceptedTempoBpm
-            lastReliableOnsetSeconds = onsetSeconds
+            lastActiveOnsetSeconds = onsetSeconds
         }
 
         val stableTempo = lastStableTempoBpm
-        val lastOnset = lastReliableOnsetSeconds
-        val onsetAgeSeconds = lastOnset?.let { timestampSeconds - it }
         val timeoutSeconds = if (stableTempo != null) {
             60.0 * beatsPerBar * onsetTimeoutBars / stableTempo
         } else {
             Double.POSITIVE_INFINITY
         }
+        val lastOnset = lastActiveOnsetSeconds
+        if (!reliableInput && pauseStartedSeconds == null && lastOnset != null && onsetSeconds != null &&
+            onsetSeconds > lastOnset && timestampSeconds - lastOnset < timeoutSeconds
+        ) {
+            lastActiveOnsetSeconds = onsetSeconds
+        }
+        val onsetAgeSeconds = lastActiveOnsetSeconds?.let { timestampSeconds - it }
         val onsetTimedOut = stableTempo != null && onsetAgeSeconds?.let { age ->
             if (onsetTimeoutBars == 0) age > 0.0 else age >= timeoutSeconds
         } == true

@@ -47,6 +47,66 @@ class GroovePauseControllerTest {
     }
 
     @Test
+    fun ongoingAttacksKeepGrooveActiveWhenTempoBecomesUncertain() {
+        val controller = GroovePauseController()
+        controller.update(0.0, 0.0, 120, 120, 0.9f)
+
+        for (second in 1..20) {
+            val state = controller.update(second.toDouble(), second.toDouble(), null, 120, 0f)
+            assertFalse("Detected activity at $second seconds must not be treated as a pause", state.timedOut)
+            assertEquals(1f, state.intensityScale, 0f)
+            assertFalse(state.kickOnly)
+        }
+
+        assertTrue(controller.update(22.0, 20.0, null, 120, 0f).timedOut)
+    }
+
+    @Test
+    fun isolatedUncertainAttackDoesNotEndAnEstablishedPause() {
+        val controller = GroovePauseController()
+        controller.update(0.0, 0.0, 120, 120, 0.9f)
+        assertTrue(controller.update(2.0, 0.0, null, 120, 0f).timedOut)
+
+        val uncertain = controller.update(4.0, 4.0, null, 120, 0f)
+        assertTrue(uncertain.timedOut)
+        assertEquals(0.75f, uncertain.intensityScale, 0f)
+        assertFalse(controller.update(5.0, 5.0, 120, 120, 0.9f).timedOut)
+    }
+
+    @Test
+    fun lateUncertainAttackDoesNotHideAnElapsedPause() {
+        val controller = GroovePauseController()
+        controller.update(0.0, 0.0, 120, 120, 0.9f)
+
+        assertTrue(controller.update(3.0, 3.0, null, 120, 0f).timedOut)
+    }
+
+    @Test
+    fun trackerAndPauseControllerKeepPlayingThroughIrregularAttacks() {
+        val tracker = TempoTracker()
+        val controller = GroovePauseController()
+        val attackFrames = mutableSetOf<Int>()
+        for (frame in 0 until 400 step 50) attackFrames.add(frame)
+        var frame = 400
+        val gaps = listOf(31, 57, 73, 42, 63)
+        var gapIndex = 0
+        while (frame < 1800) {
+            attackFrames.add(frame)
+            frame += gaps[gapIndex++ % gaps.size]
+        }
+
+        var uncertainDuringPlaying = false
+        for (index in 0 until 1800) {
+            val seconds = index / 100.0
+            val estimate = tracker.observe(if (index in attackFrames) 0.08f else 0.005f, seconds)
+            val state = controller.update(seconds, estimate.lastOnsetSeconds, estimate.bpm, 120, estimate.confidence)
+            if (index >= 400 && estimate.bpm == null) uncertainDuringPlaying = true
+            assertFalse("The groove faded despite ongoing detected attacks at $seconds s", state.timedOut)
+        }
+        assertTrue("The test must exercise uncertain tempo", uncertainDuringPlaying)
+    }
+
+    @Test
     fun pauseFadesThenKeepsKickAndReliableInputRestoresFullGroove() {
         val controller = GroovePauseController()
         controller.update(
