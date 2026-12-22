@@ -184,7 +184,7 @@ internal fun DrumCompanionScreen(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "Diagnostic · peak %.4f · threshold %.4f · above %d · onsets %d\nIntervals: %s\nFirst 15s (peak x1000 / above / onsets): %s\nFirst onsets (seconds / RMS x1000): %s",
+                            "Diagnostic · peak %.4f · threshold %.4f · above %d · onsets %d\nIntervals: %s\nFirst 15s (peak x1000 / above / onsets): %s\nRaw BPM (reliable blocks / total / range): %s\nFirst onsets (seconds / RMS x1000): %s",
                             diagnostics.peakRms,
                             diagnostics.threshold,
                             diagnostics.aboveThresholdBlocks,
@@ -199,6 +199,10 @@ internal fun DrumCompanionScreen(
                                     second.aboveThresholdBlocks,
                                     second.onsets,
                                 )
+                            }.joinToString(" "),
+                            diagnostics.firstSeconds.mapIndexed { index, second ->
+                                val range = if (second.minBpm != null) "${second.minBpm}-${second.maxBpm}" else "-"
+                                "${index + 1}:${second.reliableBlocks}/${second.blocks}/$range"
                             }.joinToString(" "),
                             diagnostics.firstOnsets.joinToString(" ") { onset ->
                                 String.format(Locale.US, "%.2f/%.0f", onset.seconds, onset.rms * 1000)

@@ -22,6 +22,10 @@ internal data class InputDiagnosticSecond(
     val peakRms: Float,
     val aboveThresholdBlocks: Int,
     val onsets: Int,
+    val blocks: Int,
+    val reliableBlocks: Int,
+    val minBpm: Int?,
+    val maxBpm: Int?,
 )
 
 internal data class InputDiagnosticOnset(val seconds: Double, val rms: Float)
@@ -33,19 +37,35 @@ internal class InputDiagnosticTimeline {
     private var peakRms = 0f
     private var aboveThresholdBlocks = 0
     private var onsets = 0
+    private var blocks = 0
+    private var reliableBlocks = 0
+    private var minBpm: Int? = null
+    private var maxBpm: Int? = null
 
-    fun observe(rms: Float, threshold: Float, onset: Boolean, timestampSeconds: Double) {
+    fun observe(rms: Float, threshold: Float, onset: Boolean, timestampSeconds: Double, bpm: Int?) {
         val start = startSeconds ?: timestampSeconds.also { startSeconds = it }
         val elapsedSeconds = (timestampSeconds - start).toInt().coerceIn(0, DURATION_SECONDS)
         while (completedSeconds.size < elapsedSeconds) {
-            completedSeconds.add(InputDiagnosticSecond(peakRms, aboveThresholdBlocks, onsets))
+            completedSeconds.add(
+                InputDiagnosticSecond(peakRms, aboveThresholdBlocks, onsets, blocks, reliableBlocks, minBpm, maxBpm),
+            )
             peakRms = 0f
             aboveThresholdBlocks = 0
             onsets = 0
+            blocks = 0
+            reliableBlocks = 0
+            minBpm = null
+            maxBpm = null
         }
         if (completedSeconds.size == DURATION_SECONDS) return
+        blocks++
         peakRms = max(peakRms, rms)
         if (rms >= threshold) aboveThresholdBlocks++
+        if (bpm != null) {
+            reliableBlocks++
+            minBpm = minOf(minBpm ?: bpm, bpm)
+            maxBpm = maxOf(maxBpm ?: bpm, bpm)
+        }
         if (onset) {
             onsets++
             firstOnsets.add(InputDiagnosticOnset(timestampSeconds - start, rms))
@@ -284,7 +304,7 @@ internal class AudioEngine(
                 val estimate = tracker.observe(rms, timestampSeconds)
                 val onsetSeconds = estimate.lastOnsetSeconds
                 val onsetDetected = onsetSeconds != null && onsetSeconds != previousOnsetSeconds
-                diagnosticTimeline.observe(rms, threshold, onsetDetected, timestampSeconds)
+                diagnosticTimeline.observe(rms, threshold, onsetDetected, timestampSeconds, estimate.bpm)
                 if (onsetDetected) {
                     previousOnsetSeconds?.let {
                         if (recentIntervals.size == 10) recentIntervals.removeFirst()
