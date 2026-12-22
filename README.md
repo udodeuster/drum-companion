@@ -28,7 +28,13 @@ Install the application and its Windows desktop audio dependencies with Python 3
 python -m pip install -e .
 ```
 
-Installation and automated tests do not require a microphone. Live capture requires an available input device and operating-system microphone permission. Android packaging and capture are not supported by this prototype yet.
+Installation and automated tests do not require a microphone. Live capture requires an available input device and operating-system microphone permission. A separate native Android prototype is available in [`android/`](android/README.md); see its documentation for current limitations and setup.
+
+## Android app (early prototype)
+
+The separate Kotlin app captures microphone input, estimates a pulse, and plays sample-based grooves on the device. It supports multiple meters and styles, a local groove editor, and background sessions. Pulse detection is still being validated on real guitar input; see the Android documentation for current limitations.
+
+Open the [`android/`](android/README.md) project in Android Studio to build and run it. Android microphone permission is required.
 
 List available Windows microphone inputs:
 
