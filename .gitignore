@@ -11,3 +11,7 @@ review_artifacts/
 openspec/
 IDEAS.md
 TODO.md
+android/.gradle/
+android/.idea/
+android/local.properties
+android/**/build/

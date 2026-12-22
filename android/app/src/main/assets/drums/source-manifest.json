@@ -1,0 +1,126 @@
+{
+  "kit_name": "Fractanimal Acoustic Drum Kit Starter",
+  "source_pack": "Fractanimal_Acoustic_Drum_Kit_One_Shots",
+  "source_pack_url": "https://freesound.org/people/johnnydekk/packs/32722/",
+  "source_author": "johnnydekk",
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "note": "All assets are CC0-1.0. The original kit and tom previews come from the Fractanimal pack; rimshot, ride bell, handclap, shaker and cowbell are the supplied original WAV files from the listed Freesound sound pages. These files are bundled for offline playback.",
+  "assets": [
+    {
+      "file": "kick.mp3",
+      "instrument": "kick",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_Kick_7.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581461/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581461_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "snare.mp3",
+      "instrument": "snare",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_Snare_1.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581469/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581469_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "closed_hat.mp3",
+      "instrument": "closed hi-hat",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_High_Hat_1.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581471/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581471_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "open_hat.mp3",
+      "instrument": "open hi-hat",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_High_Hat_Open_Close_1.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581476/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581476_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "cymbal.mp3",
+      "instrument": "cymbal",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_Cymbal_Ride_Crash.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581472/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581472_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "tom_high.mp3",
+      "instrument": "tom_high",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_High_Tom_1.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581465/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581465_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "tom_low.mp3",
+      "instrument": "tom_low",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_Low_Tom_1.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581467/",
+      "preview_url": "https://cdn.freesound.org/previews/581/581467_5790048-hq.mp3",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "581456__johnnydekk__fractanimal_acoustic_drum_kit_snare_rimshot_1.wav",
+      "instrument": "rimshot",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_Snare_Rimshot_1.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581456/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit"
+    },
+    {
+      "file": "493717__bastianpusch__handclap14.wav",
+      "instrument": "clap",
+      "source_title": "HandClap14.wav",
+      "source_url": "https://freesound.org/people/bastianpusch/sounds/493717/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 16-bit"
+    },
+    {
+      "file": "581470__johnnydekk__fractanimal_acoustic_drum_kit_cymbal_centre_bell.wav",
+      "instrument": "ride",
+      "source_title": "Fractanimal_Acoustic_Drum_Kit_Cymbal_Centre_Bell.wav",
+      "source_url": "https://freesound.org/people/johnnydekk/sounds/581470/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 24-bit; centre-bell strike"
+    },
+    {
+      "file": "524889__thecoolmanarm2__shaker-1.wav",
+      "instrument": "shaker",
+      "source_title": "Shaker 1.wav",
+      "source_url": "https://freesound.org/people/TheCoolManARM2/sounds/524889/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, floating point"
+    },
+    {
+      "file": "75339__neotone__cowbell2.wav",
+      "instrument": "cowbell",
+      "source_title": "Cowbell2.wav",
+      "source_url": "https://freesound.org/people/Neotone/sounds/75339/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original_format": "WAV, stereo, 44100 Hz, 16-bit"
+    }
+  ]
+}
