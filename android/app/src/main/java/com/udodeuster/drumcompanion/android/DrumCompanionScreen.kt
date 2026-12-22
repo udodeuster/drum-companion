@@ -32,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import java.util.Locale
 
 private val DrumGreen = Color(0xFF247A55)
 private val DrumBackground = Color(0xFFF5F7F5)
@@ -52,7 +51,6 @@ internal fun DrumCompanionScreen(
     isPaused: Boolean,
     isPreviewing: Boolean,
     selectedGrooveName: String?,
-    inputDiagnostics: InputDiagnostics?,
     masterLevel: Float,
     onStart: () -> Unit,
     onResume: () -> Unit,
@@ -180,37 +178,6 @@ internal fun DrumCompanionScreen(
                     color = DrumInk,
                     textAlign = TextAlign.Center,
                 )
-                inputDiagnostics?.let { diagnostics ->
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "Diagnostic · peak %.4f · threshold %.4f · above %d · onsets %d\nIntervals: %s\nFirst 15s (peak x1000 / above / onsets): %s\nRaw BPM (reliable blocks / total / range): %s\nFirst onsets (seconds / RMS x1000): %s",
-                            diagnostics.peakRms,
-                            diagnostics.threshold,
-                            diagnostics.aboveThresholdBlocks,
-                            diagnostics.onsets,
-                            diagnostics.recentIntervals.joinToString(", ") { String.format(Locale.US, "%.2f", it) },
-                            diagnostics.firstSeconds.mapIndexed { index, second ->
-                                String.format(
-                                    Locale.US,
-                                    "%d:%.0f/%d/%d",
-                                    index + 1,
-                                    second.peakRms * 1000,
-                                    second.aboveThresholdBlocks,
-                                    second.onsets,
-                                )
-                            }.joinToString(" "),
-                            diagnostics.firstSeconds.mapIndexed { index, second ->
-                                val range = if (second.minBpm != null) "${second.minBpm}-${second.maxBpm}" else "-"
-                                "${index + 1}:${second.reliableBlocks}/${second.blocks}/$range"
-                            }.joinToString(" "),
-                            diagnostics.firstOnsets.joinToString(" ") { onset ->
-                                String.format(Locale.US, "%.2f/%.0f", onset.seconds, onset.rms * 1000)
-                            },
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
                 Button(
                     modifier = Modifier
                         .fillMaxWidth()

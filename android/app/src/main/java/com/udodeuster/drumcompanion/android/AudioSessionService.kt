@@ -32,7 +32,6 @@ internal data class AudioSessionState(
     val isPreviewing: Boolean = false,
     val previewGrooveId: String? = null,
     val selectedGroove: SavedGroove? = null,
-    val inputDiagnostics: InputDiagnostics? = null,
     val masterLevel: Float = 0.65f,
 ) {
     val canStartPreview: Boolean get() = !isRunning && !isPaused && !isPreviewing
@@ -387,13 +386,6 @@ class AudioSessionService : Service() {
                     if (audioEngine === engine) failSession(message)
                 }
             },
-            onInputDiagnostics = { diagnostics ->
-                mainHandler.post {
-                    if (state.isRunning && audioEngine === engine) {
-                        publishState(state.copy(inputDiagnostics = diagnostics), refreshNotification = false)
-                    }
-                }
-            },
             drumSamples = samples,
             initialTempoBpm = tempoController.acceptedTempoBpm
                 ?: 92.coerceIn(state.minTempoBpm, state.maxTempoBpm),
@@ -410,7 +402,6 @@ class AudioSessionService : Service() {
                 statusMessage = "Listening · waiting for a steady pulse",
                 tempoBpm = null,
                 tempoConfidence = 0f,
-                inputDiagnostics = null,
                 isRunning = true,
                 isPaused = false,
             ),

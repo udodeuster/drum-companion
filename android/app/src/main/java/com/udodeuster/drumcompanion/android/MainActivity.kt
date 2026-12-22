@@ -32,7 +32,6 @@ class MainActivity : ComponentActivity() {
     private var isPreviewing by mutableStateOf(false)
     private var previewGrooveId by mutableStateOf<String?>(null)
     private var selectedGroove by mutableStateOf<SavedGroove?>(null)
-    private var inputDiagnostics by mutableStateOf<InputDiagnostics?>(null)
     private var masterLevel by mutableFloatStateOf(0.65f)
 
     private var audioService: AudioSessionService? = null
@@ -56,7 +55,6 @@ class MainActivity : ComponentActivity() {
         isPreviewing = state.isPreviewing
         previewGrooveId = state.previewGrooveId
         selectedGroove = state.selectedGroove
-        inputDiagnostics = state.inputDiagnostics
         masterLevel = state.masterLevel
     }
 
@@ -210,7 +208,6 @@ class MainActivity : ComponentActivity() {
                     isPaused = isPaused,
                     isPreviewing = isPreviewing,
                     selectedGrooveName = selectedGroove?.name,
-                    inputDiagnostics = inputDiagnostics,
                     masterLevel = masterLevel,
                     onStart = ::requestMicrophoneAndStart,
                     onResume = ::resumeListening,

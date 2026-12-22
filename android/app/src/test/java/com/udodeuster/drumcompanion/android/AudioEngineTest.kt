@@ -12,7 +12,7 @@ class AudioEngineTest {
 
     @Test
     fun rejectsInvalidMasterLevel() {
-        val engine = AudioEngine(onTempoEstimate = {}, onError = {}, onInputDiagnostics = {}, drumSamples = samples)
+        val engine = AudioEngine(onTempoEstimate = {}, onError = {}, drumSamples = samples)
 
         for (level in listOf(-0.01f, 1.01f, Float.NaN, Float.POSITIVE_INFINITY)) {
             assertThrows(IllegalArgumentException::class.java) {
@@ -24,7 +24,7 @@ class AudioEngineTest {
 
     @Test
     fun updatesPlaybackSettingsWithoutRecreatingTheEngine() {
-        val engine = AudioEngine(onTempoEstimate = {}, onError = {}, onInputDiagnostics = {}, drumSamples = samples)
+        val engine = AudioEngine(onTempoEstimate = {}, onError = {}, drumSamples = samples)
         val originalPattern = engine.groovePattern
         val settings = GrooveSettings(
             meter = GrooveMeter.THREE_FOUR,

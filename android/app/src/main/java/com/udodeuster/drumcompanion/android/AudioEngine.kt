@@ -8,82 +8,9 @@ import android.media.MediaRecorder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
-internal data class InputDiagnostics(
-    val peakRms: Float,
-    val threshold: Float,
-    val aboveThresholdBlocks: Int,
-    val onsets: Int,
-    val recentIntervals: List<Double>,
-    val firstSeconds: List<InputDiagnosticSecond>,
-    val firstOnsets: List<InputDiagnosticOnset>,
-)
-
-internal data class InputDiagnosticSecond(
-    val peakRms: Float,
-    val aboveThresholdBlocks: Int,
-    val onsets: Int,
-    val blocks: Int,
-    val reliableBlocks: Int,
-    val minBpm: Int?,
-    val maxBpm: Int?,
-)
-
-internal data class InputDiagnosticOnset(val seconds: Double, val rms: Float)
-
-internal class InputDiagnosticTimeline {
-    private var startSeconds: Double? = null
-    private val completedSeconds = mutableListOf<InputDiagnosticSecond>()
-    private val firstOnsets = mutableListOf<InputDiagnosticOnset>()
-    private var peakRms = 0f
-    private var aboveThresholdBlocks = 0
-    private var onsets = 0
-    private var blocks = 0
-    private var reliableBlocks = 0
-    private var minBpm: Int? = null
-    private var maxBpm: Int? = null
-
-    fun observe(rms: Float, threshold: Float, onset: Boolean, timestampSeconds: Double, bpm: Int?) {
-        val start = startSeconds ?: timestampSeconds.also { startSeconds = it }
-        val elapsedSeconds = (timestampSeconds - start).toInt().coerceIn(0, DURATION_SECONDS)
-        while (completedSeconds.size < elapsedSeconds) {
-            completedSeconds.add(
-                InputDiagnosticSecond(peakRms, aboveThresholdBlocks, onsets, blocks, reliableBlocks, minBpm, maxBpm),
-            )
-            peakRms = 0f
-            aboveThresholdBlocks = 0
-            onsets = 0
-            blocks = 0
-            reliableBlocks = 0
-            minBpm = null
-            maxBpm = null
-        }
-        if (completedSeconds.size == DURATION_SECONDS) return
-        blocks++
-        peakRms = max(peakRms, rms)
-        if (rms >= threshold) aboveThresholdBlocks++
-        if (bpm != null) {
-            reliableBlocks++
-            minBpm = minOf(minBpm ?: bpm, bpm)
-            maxBpm = maxOf(maxBpm ?: bpm, bpm)
-        }
-        if (onset) {
-            onsets++
-            firstOnsets.add(InputDiagnosticOnset(timestampSeconds - start, rms))
-        }
-    }
-
-    fun snapshot(): List<InputDiagnosticSecond> = completedSeconds.toList()
-    fun onsetSnapshot(): List<InputDiagnosticOnset> = firstOnsets.toList()
-
-    private companion object {
-        const val DURATION_SECONDS = 15
-    }
-}
-
 internal class AudioEngine(
     private val onTempoEstimate: (TempoEstimate) -> Unit,
     private val onError: (String) -> Unit,
-    private val onInputDiagnostics: (InputDiagnostics) -> Unit,
     private val drumSamples: DrumSamples,
     initialTempoBpm: Int = 92,
     minTempoBpm: Int = TempoRange.DEFAULT_MIN_BPM,
@@ -275,12 +202,6 @@ internal class AudioEngine(
         val samples = ShortArray(320)
         var lastEstimatePublishedSeconds = Double.NEGATIVE_INFINITY
         var lastPhaseOnsetSeconds: Double? = null
-        var previousOnsetSeconds: Double? = null
-        val recentIntervals = ArrayDeque<Double>()
-        var peakRms = 0f
-        var aboveThresholdBlocks = 0
-        var onsetCount = 0
-        val diagnosticTimeline = InputDiagnosticTimeline()
         try {
             while (running) {
                 val count = input.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
@@ -298,21 +219,8 @@ internal class AudioEngine(
                 }
                 val rms = kotlin.math.sqrt(sumSquares / count).toFloat()
                 val timestampSeconds = System.nanoTime() / 1_000_000_000.0
-                val threshold = tracker.onsetThreshold
-                peakRms = max(peakRms, rms)
-                if (rms >= threshold) aboveThresholdBlocks++
                 val estimate = tracker.observe(rms, timestampSeconds)
                 val onsetSeconds = estimate.lastOnsetSeconds
-                val onsetDetected = onsetSeconds != null && onsetSeconds != previousOnsetSeconds
-                diagnosticTimeline.observe(rms, threshold, onsetDetected, timestampSeconds, estimate.bpm)
-                if (onsetDetected) {
-                    previousOnsetSeconds?.let {
-                        if (recentIntervals.size == 10) recentIntervals.removeFirst()
-                        recentIntervals.addLast(onsetSeconds - it)
-                    }
-                    previousOnsetSeconds = onsetSeconds
-                    onsetCount++
-                }
                 val currentMeter = savedGroovePattern?.meter ?: groovePattern.settings.meter
                 pauseState = pauseController.update(
                     timestampSeconds = timestampSeconds,
@@ -337,17 +245,6 @@ internal class AudioEngine(
                 }
                 if (timestampSeconds - lastEstimatePublishedSeconds >= ESTIMATE_UPDATE_INTERVAL_SECONDS) {
                     onTempoEstimate(estimate)
-                    onInputDiagnostics(
-                        InputDiagnostics(
-                            peakRms,
-                            threshold,
-                            aboveThresholdBlocks,
-                            onsetCount,
-                            recentIntervals.toList(),
-                            diagnosticTimeline.snapshot(),
-                            diagnosticTimeline.onsetSnapshot(),
-                        ),
-                    )
                     lastEstimatePublishedSeconds = timestampSeconds
                 }
             }
