@@ -116,6 +116,11 @@ the groove; automatic hats are omitted at or below 20%. Master level affects
 the overall output. Mute silences drum output while microphone analysis and the
 live session continue.
 
+On one Samsung A54 with a Bluetooth speaker, live drums were silent when the
+session started with Bluetooth already connected, although preview worked.
+Turning Bluetooth off and back on during the live session restored sound on the
+speaker. The cause is not yet known.
+
 ## Saved-groove editor
 
 Tap **Saved grooves**, then **New groove** to name and edit a groove. Choose
